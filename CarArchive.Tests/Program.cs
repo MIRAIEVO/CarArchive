@@ -278,6 +278,7 @@ TokenOptimizationTests.Register(Test);
 VerificationTests.Register(Test);
 LocalLearningTests.Register(Test);
 PortableDataTests.Register(Test);
+ReleaseUpdateTests.Register(Test);
 var failures=0; var started=DateTimeOffset.Now;
 foreach(var test in tests) { try { await test.Test(); Console.WriteLine("PASS "+test.Name); } catch(Exception e) { failures++; Console.WriteLine("FAIL "+test.Name+"\n"+e); } }
 Console.WriteLine($"{tests.Count-failures}/{tests.Count} passed in {(DateTimeOffset.Now-started).TotalSeconds:F2}s. Fixtures: {temp}");

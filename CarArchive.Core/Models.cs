@@ -190,6 +190,7 @@ public sealed class NamingRule
     public string From { get; set; } = "";
     public string To { get; set; } = "";
     public bool Enabled { get; set; } = true;
+    internal NamingRule Snapshot()=>(NamingRule)MemberwiseClone();
     public string Description => $"{(Enabled ? "启用" : "停用")} · {(Brand.Length == 0 ? "所有品牌" : Brand)} · {From} → {To}";
 }
 public sealed record LearnedName(string IdentityKey, string Brand, string FolderName);
@@ -198,6 +199,7 @@ public enum AppearanceMode { System, Light, Dark }
 public sealed class AppSettings
 {
     public AppearanceMode Appearance { get; set; }
+    public bool AutoAdvanceAfterArchive { get; set; } = true;
     public RecognitionStrength DefaultStrength { get; set; } = RecognitionStrength.Minimal;
     public RecognitionStrength? Strength { get; set; }
     public RecognitionProvider Provider { get; set; }
@@ -234,6 +236,15 @@ public sealed class WorkspaceState
     public Dictionary<string,string> BrandFolders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int BatchCalls { get; set; }
     public string BatchId { get; set; } = Guid.NewGuid().ToString("N");
+    public WorkspaceState SnapshotNaming()=>new()
+    {
+        Settings=new() {ArchiveRoot=Settings.ArchiveRoot,Learning=Settings.Learning},
+        Names=[..Names],
+        BrandFolders=new(BrandFolders,BrandFolders.Comparer),
+        Rules=Rules.Select(rule=>rule.Snapshot()).ToList(),
+        NamingSamples=NamingSamples.Select(sample=>sample.Snapshot()).ToList(),
+        LocalNamingRules=LocalNamingRules.Select(rule=>rule.Snapshot()).ToList()
+    };
 }
 public sealed class MoveEntry
 {

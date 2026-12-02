@@ -14,6 +14,7 @@ public partial class App : Application
     {
         UnhandledException+=(_,e)=>CrashJournal.Current?.Capture("WinUI",e.Exception);
         AppDomain.CurrentDomain.UnhandledException+=(_,e)=> { if(e.ExceptionObject is Exception error) CrashJournal.Current?.Capture("AppDomain",error); };
+        AppDomain.CurrentDomain.FirstChanceException+=(_,e)=>CrashJournal.Current?.ObserveInteropFailure(e.Exception);
         TaskScheduler.UnobservedTaskException+=(_,e)=>CrashJournal.Fault("Task.Unobserved",e.Exception.GetBaseException());
         InitializeComponent();
     }

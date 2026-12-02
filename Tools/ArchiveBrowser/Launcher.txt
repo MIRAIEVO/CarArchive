@@ -1,0 +1,12 @@
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Reflection;
+[assembly:AssemblyVersion("2.0.0.0")]
+class BrowserLauncher {
+    [STAThread] static int Main(){
+        string dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Program");
+        try { using(var proc=Process.Start(new ProcessStartInfo(Path.Combine(dir,"ArchiveBrowser.exe")){WorkingDirectory=dir,UseShellExecute=true})){return proc==null?1:0;} }
+        catch(Exception ex){System.Windows.Forms.MessageBox.Show(ex.Message,"Archive Browser");return 1;}
+    }
+}

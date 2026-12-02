@@ -77,10 +77,13 @@ static class UsabilityTests
         test("Crash journal recovers an interrupted session on the following startup",()=>
         {
             var root=Area();using(var first=new CrashJournal(root)) { first.Record("Before.NativeFailure");first.PulseUi();first.Flush(); }
-            File.WriteAllText(Path.Combine(root,$"exit-{Environment.ProcessId}.txt"),unchecked((int)0xC000027B).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var exitCode=unchecked((int)0xC000027B).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            File.WriteAllLines(Path.Combine(root,$"exit-{Environment.ProcessId}.txt"),[exitCode,"Microsoft.UI.Xaml.dll","3.3.0.0","c000027b","00000000003d1699"]);
             using var second=new CrashJournal(root);var report=File.ReadAllText(Directory.GetFiles(root,"crash-*.json").Single());
             Check(report.Contains("UnexpectedExit") && report.Contains("Before.NativeFailure") && report.Contains("0xC000027B"));
             using var data=JsonDocument.Parse(report);Check(data.RootElement.GetProperty("Session").GetProperty("LastUiHeartbeat").ValueKind==JsonValueKind.String);
+            Check(data.RootElement.GetProperty("Session").GetProperty("UiHeartbeatAgeMs").ValueKind==JsonValueKind.Number);
+            Check(data.RootElement.GetProperty("WindowsFault").GetProperty("Module").GetString()=="Microsoft.UI.Xaml.dll");
             second.Complete();Check(!File.Exists(Path.Combine(root,"session-pending.json")));return Task.CompletedTask;
         });
     }

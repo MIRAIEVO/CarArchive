@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace CarArchive.Core;
 
@@ -12,11 +13,16 @@ public sealed class CrashJournal : IDisposable
     public static void Fault(string action,Exception error,string? group=null)=>
         Trace($"{action}:{error.GetType().Name}:0x{error.HResult:X8}",group);
     private sealed record Breadcrumb(DateTimeOffset At,int Thread,string Action,string? Group,int? Count);
+    private sealed record InteropFailure(DateTimeOffset At,string Type,string HResult,string[] Frames);
+    private sealed record NativeFault(string Module,string ModuleVersion,string ExceptionCode,string Offset);
     private readonly object gate=new();
+    private readonly object diskGate=new();
     private readonly Queue<Breadcrumb> actions=new();
     private readonly string directory,pending;
     private readonly Timer timer;
     private readonly int capacity;
+    private readonly int uiThread=Environment.CurrentManagedThreadId;
+    private InteropFailure? lastInteropFailure;
     private readonly DateTimeOffset startedAt=DateTimeOffset.UtcNow;
     private long uiHeartbeat;
     private long activityVersion;
@@ -35,9 +41,10 @@ public sealed class CrashJournal : IDisposable
                 var session=document.RootElement;
                 var marker=session.TryGetProperty("StartedProcess",out var pid)&&pid.TryGetInt32(out var number)
                     ?Path.Combine(directory,$"exit-{number}.txt"):null;
-                int? exitCode=marker is not null && File.Exists(marker) &&
-                    int.TryParse(File.ReadAllText(marker),out var code)?code:null;
-                SaveReport("UnexpectedExit",null,previous,exitCode);
+                var exitDetails=marker is not null && File.Exists(marker)?File.ReadAllLines(marker):[];
+                int? exitCode=int.TryParse(exitDetails.FirstOrDefault(),out var code)?code:null;
+                var native=exitDetails.Length==5?new NativeFault(exitDetails[1],exitDetails[2],exitDetails[3],exitDetails[4]):null;
+                SaveReport("UnexpectedExit",null,previous,exitCode,native);
                 if(marker is not null && File.Exists(marker))File.Delete(marker);
                 File.Delete(pending);
             }
@@ -56,25 +63,43 @@ public sealed class CrashJournal : IDisposable
         }
     }
     public void PulseUi()=>Interlocked.Exchange(ref uiHeartbeat,DateTimeOffset.UtcNow.UtcTicks);
-    public void Flush()
+    public void ObserveInteropFailure(Exception error)
     {
+        if(Environment.CurrentManagedThreadId!=uiThread || error is not COMException)return;
+        var frames=new StackTrace(error,false).GetFrames().Take(12).Select(frame=>frame.GetMethod())
+            .Where(method=>method is not null).Select(method=>$"{method!.DeclaringType?.FullName}.{method.Name}").ToArray();
+        if(!frames.Any(frame=>frame.StartsWith("CarArchive.",StringComparison.Ordinal) ||
+                              frame.StartsWith("Microsoft.UI.Xaml.",StringComparison.Ordinal)))return;
         lock(gate)
         {
-            if(closed || crashed) return;
+            if(closed || crashed)return;
+            lastInteropFailure=new(DateTimeOffset.UtcNow,error.GetType().Name,$"0x{error.HResult:X8}",frames);
+            activityVersion++;
+        }
+    }
+    public void Flush()
+    {
+        lock(diskGate)
+        {
             try
             {
-                if(flushedVersion==activityVersion && File.Exists(pending) && DateTime.UtcNow-File.GetLastWriteTimeUtc(pending)<TimeSpan.FromSeconds(5))return;
-                NamingGuideStore.WriteAtomic(pending,Snapshot(),false);flushedVersion=activityVersion;
+                long version;
+                lock(gate) {if(closed || crashed)return;version=activityVersion;}
+                if(flushedVersion==version && File.Exists(pending) && DateTime.UtcNow-File.GetLastWriteTimeUtc(pending)<TimeSpan.FromSeconds(5))return;
+                NamingGuideStore.WriteAtomic(pending,Snapshot(),false);flushedVersion=version;
             }
             catch { }
         }
     }
     public void Capture(string origin,Exception error)
     {
-        lock(gate)
+        lock(diskGate)
         {
-            if(closed || crashed) return;
-            crashed=true;Record("Crash."+origin);
+            lock(gate)
+            {
+                if(closed || crashed)return;
+                crashed=true;Record("Crash."+origin);
+            }
             try
             {
                 SaveReport(origin,error,Snapshot());
@@ -84,28 +109,33 @@ public sealed class CrashJournal : IDisposable
     }
     private string Snapshot()
     {
+        Breadcrumb[] recent;
+        InteropFailure? interop;
+        lock(gate){recent=actions.ToArray();interop=lastInteropFailure;}
         using var process=Process.GetCurrentProcess();
         var pulse=Interlocked.Read(ref uiHeartbeat);
-        return JsonSerializer.Serialize(new { Version=2,StartedProcess=Environment.ProcessId,StartedAt=startedAt,
-            CheckpointAt=DateTimeOffset.UtcNow,LastUiHeartbeat=pulse==0?(DateTimeOffset?)null:new DateTimeOffset(pulse,TimeSpan.Zero),
+        var now=DateTimeOffset.UtcNow;
+        var heartbeat=pulse==0?(DateTimeOffset?)null:new DateTimeOffset(pulse,TimeSpan.Zero);
+        return JsonSerializer.Serialize(new { Version=3,StartedProcess=Environment.ProcessId,StartedAt=startedAt,
+            CheckpointAt=now,LastUiHeartbeat=heartbeat,UiHeartbeatAgeMs=(now-heartbeat)?.TotalMilliseconds,UiThread=uiThread,
             AppVersion=System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(),OS=Environment.OSVersion.VersionString,
             Runtime=Environment.Version.ToString(),MemoryBytes=process.WorkingSet64,PrivateBytes=process.PrivateMemorySize64,
-            RecentActions=actions.ToArray() },StateStore.Json);
+            LastObservedUiInteropFailure=interop,RecentActions=recent },StateStore.Json);
     }
-    private void SaveReport(string reason,Exception? error,string recent,int? exitCode=null)
+    private void SaveReport(string reason,Exception? error,string recent,int? exitCode=null,NativeFault? native=null)
     {
         var exception=error is null?null:Regex.Replace(error.ToString(),@"AIza[\w-]{20,}|sk-[\w-]{12,}|(?i:(?:api[_ -]?key|authorization)\s*[=:]\s*(?:bearer\s+)?)[^\s,;]+","[redacted]");
         if(exception?.Length>24000) exception=exception[..24000];
         var path=Path.Combine(directory,"crash-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N")[..6]+".json");
         NamingGuideStore.WriteAtomic(path,JsonSerializer.Serialize(new { At=DateTimeOffset.Now,Reason=reason,Exception=exception,
             ErrorType=error?.GetType().FullName,HResult=error is null?null:$"0x{error.HResult:X8}",ExitCode=exitCode,
-            ExitCodeHex=exitCode is null?null:$"0x{exitCode:X8}",Session=JsonSerializer.Deserialize<JsonElement>(recent) },
+            ExitCodeHex=exitCode is null?null:$"0x{exitCode:X8}",WindowsFault=native,Session=JsonSerializer.Deserialize<JsonElement>(recent) },
             new JsonSerializerOptions(StateStore.Json) { WriteIndented=true }),false);
         PruneReports();
     }
     public int ClearReports()
     {
-        lock(gate)
+        lock(diskGate)
         {
             var count=0;
             foreach(var file in Directory.EnumerateFiles(directory,"crash-*.json")) {File.Delete(file);count++;}
@@ -115,15 +145,15 @@ public sealed class CrashJournal : IDisposable
     private void PruneReports() {foreach(var old in Directory.EnumerateFiles(directory,"crash-*.json").OrderByDescending(File.GetLastWriteTimeUtc).Skip(10)) File.Delete(old);}
     public void Complete()
     {
-        lock(gate)
+        lock(diskGate)
         {
-            if(closed) return;closed=true;timer.Dispose();
+            lock(gate){if(closed)return;closed=true;}timer.Dispose();
             try { if(File.Exists(pending)) File.Delete(pending); } catch { }
         }
     }
     public void Dispose()
     {
         // A caller must explicitly mark a clean exit. Disposing an unfinished session keeps its checkpoint.
-        lock(gate) { if(!closed && !crashed) Flush();closed=true;timer.Dispose(); }
+        lock(diskGate) { Flush();lock(gate)closed=true;timer.Dispose(); }
     }
 }

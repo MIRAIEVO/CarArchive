@@ -108,15 +108,27 @@ public sealed partial class MainPage
     }
     private void WireContextCommands(MenuFlyout menu)
     {
+        var groupMenu=menu==GroupList.ContextFlyout;
         PhotoGroup? owner=null;PhotoGroup[] groups=[];Photo[] photos=[];var dispatched=false;var open=false;
         menu.AreOpenCloseAnimationsEnabled=true;
-        menu.Opening+=(_,_)=>{open=true;activeContextMenu=menu;owner=VM.Selected;groups=GroupList.SelectedItems.OfType<PhotoGroup>().ToArray();photos=PhotoList.SelectedItems.OfType<Photo>().ToArray();dispatched=false;};
+        menu.Opening+=(_,_)=>
+        {
+            open=true;activeContextMenu=menu;owner=VM.Selected;dispatched=false;
+            if(groupMenu)
+            {
+                groups=SelectedGroups();
+                UpdateGroupContextAvailability(groups);
+                CrashJournal.Trace("Menu.Groups",owner?.Id,groups.Length);
+            }
+            else photos=PhotoList.SelectedItems.OfType<Photo>().ToArray();
+        };
         menu.Closed+=(_,_)=>{open=false;if(activeContextMenu==menu)activeContextMenu=null;};
         foreach(var item in menu.Items.OfType<MenuFlyoutItem>())
         {
             RoutedEventHandler? handler=item.Name switch {
                 "MergeGroupsMenu"=>Merge_Click,"DuplicateGroupMenu"=>Duplicate_Click,"DeleteGroupsMenu"=>DeleteImportedGroup_Click,
-                "RecycleGroupsMenu"=>RecycleGroups_Click,"DeleteArchivedMenu"=>DeleteAllArchivedGroups_Click,
+                "RecycleGroupsMenu"=>RecycleGroups_Click,"DeleteArchivedMenu"=>DeleteSelectedArchivedGroups_Click,
+                "ArchiveGroupsMenu"=>ArchiveGroups_Click,"UndoSelectedGroupsMenu"=>UndoSelectedGroups_Click,"RedoSelectedGroupsMenu"=>RedoSelectedGroups_Click,
                 "SplitPhotosMenu"=>Split_Click,"CopyPhotosMenu"=>CopyPhotos_Click,"RemovePhotosMenu"=>RemovePhotos_Click,"RecyclePhotosMenu"=>RecyclePhotos_Click,
                 _=>item.Text=="撤回本组操作"?UndoGroup_Click:item.Text=="重做本组操作"?RedoGroup_Click:null};
             if(handler is null)continue;
@@ -126,10 +138,10 @@ public sealed partial class MainPage
                 var target=owner;var selectedGroups=groups;var selectedPhotos=photos;
                 void QueueCommand()=>DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,()=>
                 {
-                    if(categoryClosed||VM.Selected!=target||target is null||!VM.Groups.Contains(target)){VM.Status="分组已切换，请重新操作。";return;}
-                    if(menu==GroupList.ContextFlyout){GroupList.SelectedItems.Clear();foreach(var group in selectedGroups.Where(VM.Groups.Contains))GroupList.SelectedItems.Add(group);}
-                    else {PhotoList.SelectedItems.Clear();foreach(var photo in selectedPhotos.Where(target.Photos.Contains))PhotoList.SelectedItems.Add(photo);}
-                    CrashJournal.Trace("Menu.Execute."+item.Text,target.Id);handler(item,new RoutedEventArgs());
+                    if(categoryClosed)return;
+                    if(groupMenu?!selectedGroups.SequenceEqual(SelectedGroups()):VM.Selected!=target||target is null||!selectedPhotos.ToHashSet().SetEquals(PhotoList.SelectedItems.OfType<Photo>()))
+                    {VM.Status="选择已改变，请重新操作。";return;}
+                    CrashJournal.Trace("Menu.Execute."+item.Text,target?.Id);handler(item,new RoutedEventArgs());
                 });
                 if(open){void Closed(object? sender,object args){menu.Closed-=Closed;QueueCommand();}menu.Closed+=Closed;menu.Hide();}
                 else QueueCommand();
@@ -193,16 +205,22 @@ public sealed partial class MainPage
         MergeSelectionButton.Margin=new Thickness(0,top,12,0);
         if(MergeSelectionButton.Visibility!=Visibility.Visible){MergeSelectionButton.Visibility=Visibility.Visible;UiMotion.Reveal(MergeSelectionButton,false);}
     }
-    private void Group_ContextRequested(UIElement sender,ContextRequestedEventArgs args)
+    private PhotoGroup[] SelectedGroups()
     {
-        SelectContextItem(GroupList,args.OriginalSource as DependencyObject);
-        var selected=GroupList.SelectedItems.OfType<PhotoGroup>().ToArray();
+        var selected=GroupList.SelectedItems.OfType<PhotoGroup>().ToHashSet();
+        return VM.Groups.Where(selected.Contains).ToArray();
+    }
+    private static bool CanDuplicateGroup(PhotoGroup group)=>group.Editable || group is {Archived:false,FilesPending:false,IsWorking:true,TaskKind:"联网识别"};
+    private void UpdateGroupContextAvailability(PhotoGroup[] selected)
+    {
         MergeGroupsMenu.IsEnabled=selected.Length>=2 && selected.All(g=>g.Editable);
-        DuplicateGroupMenu.IsEnabled=VM.SelectedEditable || VM.Selected is { IsWorking:true,TaskKind:"联网识别" };
+        DuplicateGroupMenu.IsEnabled=selected.Length>0 && selected.All(CanDuplicateGroup);
         DeleteGroupsMenu.IsEnabled=!VM.Busy && selected.Length>0 && selected.All(g=>!g.IsWorking);
-        DeleteArchivedMenu.IsEnabled=VM.CanDeleteAllArchivedGroups;
+        DeleteArchivedMenu.IsEnabled=!VM.Busy && selected.Any(g=>g.Archived) && selected.Where(g=>g.Archived).All(g=>!g.IsWorking);
         RecycleGroupsMenu.IsEnabled=selected.Length>0 && selected.All(g=>g.Editable);
-        CrashJournal.Trace("Menu.Groups",VM.Selected?.Id,selected.Length);
+        ArchiveGroupsMenu.IsEnabled=selected.Length>0 && Path.IsPathFullyQualified(VM.State.Settings.ArchiveRoot)
+            && selected.All(g=>g.Editable && !string.IsNullOrWhiteSpace(g.TargetBrand) && !string.IsNullOrWhiteSpace(g.FolderName));
+        UndoSelectedGroupsMenu.IsEnabled=RedoSelectedGroupsMenu.IsEnabled=selected.Any(g=>!g.IsWorking && !g.FilesPending);
     }
     private void Photo_ContextRequested(UIElement sender,ContextRequestedEventArgs args)
     {

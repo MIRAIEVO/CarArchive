@@ -48,9 +48,11 @@ public sealed partial class MainPage
     }
     private async Task UndoSelectedMoveAsync(PhotoGroup group)
     {
-        var job=VM.Store.Jobs().Where(job=>job.GroupId==group.Id && job.Direction=="Archive" && job.Status=="Completed").OrderByDescending(job=>job.CreatedAt).FirstOrDefault()
-            ?? throw new InvalidOperationException("此组没有可撤回的移动记录。");
-        await VM.RunGroupAsync(group,"撤销",true,ct=>VM.ResumeOrUndoAsync(job,true,ct));
-        if(VM.Selected==group) RenderSelection();
+        await VM.RunGroupAsync(group,"撤销",true,async ct=>
+        {
+            var job=(await VM.ReadArchiveJobsAsync(group.Id)).FirstOrDefault(job=>job.Direction=="Archive" && job.Status=="Completed")
+                ?? throw new InvalidOperationException("此组没有可撤回的移动记录。");
+            await VM.ResumeOrUndoAsync(job,true,ct);
+        });
     }
 }

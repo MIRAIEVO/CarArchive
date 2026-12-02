@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using CarArchive.Core;
 using CarArchive.Services;
@@ -30,6 +30,7 @@ public sealed partial class MainViewModel : Observable
     public event Action? StructureUpdated;
     private PhotoGroup? selected;
     private long selectionRevision;
+    public long SelectionRevision=>selectionRevision;
     private bool busy;
     private string status="拖入照片开始整理。点击照片即设为代表图；不再需要确认分组。";
     public PhotoGroup? Selected { get=>selected; set { if(!ReferenceEquals(selected,value)) { selectionRevision++;if(selected is not null) selected.IsCurrent=false;if(Set(ref selected,value)) { if(value is not null) value.IsCurrent=true;CrashJournal.Trace("Group.Select",value?.Id);SelectionChanged(); } } } }
@@ -61,6 +62,8 @@ public sealed partial class MainViewModel : Observable
         },CancellationToken.None,TaskContinuationOptions.None,TaskScheduler.Default);
     }
     public async Task FlushWritesAsync() { await writes;if(writeError is not null) throw new IOException("本地记录未安全保存，请检查磁盘空间后重试保存。",writeError); }
+    public Task<List<ArchiveJob>> ReadArchiveJobsAsync(string? groupId=null)=>
+        Task.Run(()=>groupId is null?Database.Jobs():Database.JobsForGroup(groupId));
     public void Save()
     {
         State.Groups=Groups.ToList(); Enqueue(Database.CaptureSave(State),true); Notify(nameof(Summary));Notify(nameof(CanDeleteAllArchivedGroups));
@@ -102,7 +105,8 @@ public sealed partial class MainViewModel : Observable
         if(archived.Count==0) throw new InvalidOperationException("没有已归档分组。");
         RemoveGroups(archived);
     }
-    public void SaveHeader() { Enqueue(Database.CaptureHeader(State));Notify(nameof(Summary)); }
+    private long headerRevision;
+    public void SaveHeader() { headerRevision++;Enqueue(Database.CaptureHeader(State));Notify(nameof(Summary)); }
     public void SaveAsset(ImageAsset asset)=>Enqueue(Database.CaptureAsset(asset));
     private void ReserveCall()
     {
@@ -115,7 +119,7 @@ public sealed partial class MainViewModel : Observable
         if(!group.IsWorking) { if(group.RepresentativeId!=photo.Id && group.Verification is not null) { group.VerificationHistory.Add(group.Verification);group.Verification=null; }group.RepresentativeId=photo.Id; MarkTouched(group); }
         CrashJournal.Trace("Photo.Select",group.Id);group.LastViewedId=photo.Id; SaveGroup(group);
     }
-    public async Task ImportAsync(IEnumerable<string> paths,bool singleGroup,CancellationToken ct)
+    public async Task ImportAsync(IEnumerable<string> paths,bool singleGroup,CancellationToken ct,string? transferId=null)
     {
         var known=Groups.SelectMany(g=>g.Photos).Select(p=>Path.GetFullPath(p.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var files=await Task.Run(()=>paths.Where(p=>PhotoService.Extensions.Contains(Path.GetExtension(p))).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).Where(p=>!known.Contains(p)).ToList(),ct);
@@ -123,7 +127,7 @@ public sealed partial class MainViewModel : Observable
         var photos=new List<Photo>();
         foreach(var file in files) { ct.ThrowIfCancellationRequested(); var pair=PhotoService.Register(file); State.Assets.Add(pair.Asset);photos.Add(pair.Reference); }
         var batchId=Guid.NewGuid().ToString("N");
-        var imported=singleGroup?new List<PhotoGroup>{new() { Photos=new(photos),UserTouched=true,State="待识别",ImportBatchId=batchId }}
+        var imported=singleGroup?new List<PhotoGroup>{new() { Id=transferId??Guid.NewGuid().ToString("N"),Photos=new(photos),UserTouched=true,State="待识别",ImportBatchId=batchId }}
             :photos.Select(p=>new PhotoGroup { Photos=[p],ImportBatchId=batchId,State="正在读取拍摄信息" }).ToList();
         foreach(var group in imported) {group.Strength=State.Settings.DefaultStrength;Groups.Add(group);}
         State.BatchId=batchId;State.BatchCalls=0; Selected=imported[0];Save();
@@ -170,7 +174,16 @@ public sealed partial class MainViewModel : Observable
         if(kind=="联网识别") {group.PendingUploadPhotos=UploadSelection.Select(group,State.Settings.UploadMultiple);group.UploadingPhotoIds=group.PendingUploadPhotos.Select(p=>p.Id).ToHashSet();}
         MarkTouched(group);
         CrashJournal.Trace("Task.Start."+kind,group.Id);
-        try { await Tasks.RunAsync(group,kind,fileOperation,action,()=> { if(Groups.Contains(group)){SaveGroup(group);GroupUpdated?.Invoke(group);} },shutdown.Token); }
+        try
+        {
+            await Tasks.RunAsync(group,kind,fileOperation,action,()=>
+            {
+                if(!Groups.Contains(group))return;
+                if(!group.IsWorking || group.TaskState==GroupTaskState.Queued)SaveGroup(group);
+                else {group.Refresh();if(group==Selected)SelectionChanged();}
+                GroupUpdated?.Invoke(group);
+            },shutdown.Token);
+        }
         finally { group.PendingUploadPhotos=null;group.UploadingPhotoIds.Clear();CrashJournal.Trace("Task.End."+group.TaskState,group.Id); }
     }
     public AppSettings CaptureSettings()=>JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(State.Settings,StateStore.Json),StateStore.Json)!;
@@ -265,78 +278,157 @@ public sealed partial class MainViewModel : Observable
         if(!group.Photos.Any(p=>p.Id==group.LastViewedId)) group.LastViewedId=group.RepresentativeId;
         group.Suggestion=null;if(group.Verification is not null) group.VerificationHistory.Add(group.Verification);group.Verification=null;group.State="照片已移除 · 请复核";MarkTouched(group);SaveGroup(group);StructureUpdated?.Invoke();
     }
-    public IReadOnlyList<LocalNamingRule> Learn(PhotoGroup group,bool explicitly)
+    private readonly SemaphoreSlim learningQueue=new(1,1);
+    public async Task<IReadOnlyList<LocalNamingRule>> LearnAsync(IReadOnlyList<PhotoGroup> groups,bool explicitly)
     {
-        if(State.Settings.Learning==LearningMode.Manual && !explicitly) return [];
-        if(explicitly) {var entry=new NamingClickLog{GroupId=group.Id,Original=(group.NamingOriginalIdentity??group.Suggestion?.Identity??group.Confirmed).Clone(),Confirmed=group.Confirmed.Clone(),AutomaticName=group.LastGeneratedName,FinalName=group.FolderName,Rule=group.AppliedRule};Enqueue(()=>Database.RecordNamingClick(entry));}
-        Naming.Remember(group.Confirmed,group.FolderName,State);
-        if(group.Confirmed.Brand.Length>0 && group.TargetBrand.Length>0 && NamingService.SameBrand(group.Confirmed.Brand,group.TargetBrand)) State.BrandFolders[group.Confirmed.Brand]=NamingService.SafeSegment(group.TargetBrand);
-        var pending=LocalNamingLearning.RecordConfirmed(group,State,explicitly);SaveHeader();return pending;
+        if(groups.Count==0 || State.Settings.Learning==LearningMode.Manual && !explicitly)return [];
+        var inputs=groups.Select(group=>new PhotoGroup {Id=group.Id,Confirmed=group.Confirmed.Clone(),
+            FolderName=group.FolderName,TargetBrand=group.TargetBrand,LastGeneratedName=group.LastGeneratedName,AppliedRule=group.AppliedRule}).ToArray();
+        if(explicitly)
+            foreach(var group in groups)
+            {
+                var entry=new NamingClickLog {GroupId=group.Id,Original=(group.NamingOriginalIdentity??group.Suggestion?.Identity??group.Confirmed).Clone(),
+                    Confirmed=group.Confirmed.Clone(),AutomaticName=group.LastGeneratedName,FinalName=group.FolderName,Rule=group.AppliedRule};
+                Enqueue(()=>Database.RecordNamingClick(entry));
+            }
+        await learningQueue.WaitAsync(shutdown.Token);
+        try
+        {
+            while(true)
+            {
+                if(State.Settings.Learning==LearningMode.Manual && !explicitly)return [];
+                var revision=headerRevision;
+                var snapshot=State.SnapshotNaming();
+                var pending=await Task.Run(()=>
+                {
+                    CrashJournal.Trace("Naming.Learn.Worker",count:inputs.Length);
+                    IReadOnlyList<LocalNamingRule> proposals=[];
+                    foreach(var group in inputs)
+                    {
+                        shutdown.Token.ThrowIfCancellationRequested();
+                        Naming.Remember(group.Confirmed,group.FolderName,snapshot);
+                        if(group.Confirmed.Brand.Length>0 && group.TargetBrand.Length>0 && NamingService.SameBrand(group.Confirmed.Brand,group.TargetBrand))
+                            snapshot.BrandFolders[group.Confirmed.Brand]=NamingService.SafeSegment(group.TargetBrand);
+                        var updated=LocalNamingLearning.RecordConfirmed(group,snapshot,explicitly);
+                        if(updated.Count>0)proposals=updated;
+                    }
+                    return proposals.Where(rule=>!rule.Approved && rule.Enabled).ToArray();
+                },shutdown.Token);
+                if(revision!=headerRevision)continue;
+                State.Names=snapshot.Names;
+                State.BrandFolders=snapshot.BrandFolders;
+                State.NamingSamples=snapshot.NamingSamples;
+                State.LocalNamingRules=snapshot.LocalNamingRules;
+                SaveHeader();
+                return pending;
+            }
+        }
+        finally {learningQueue.Release();}
     }
     public async Task ArchiveAsync(PhotoGroup group,CancellationToken ct,string? capturedRoot=null,string? capturedBrand=null,string? capturedFolder=null,
-        Func<ArchiveDuplicate,CancellationToken,Task<ArchiveDuplicateChoice>>? decide=null)
+        Func<ArchiveDuplicate,CancellationToken,Task<ArchiveDuplicateChoice>>? decide=null,bool autoAdvance=true)
     {
         if(group.Archived) throw new InvalidOperationException("本组已经归档。");
         if(group.FilesPending) throw new InvalidOperationException("本组照片操作尚未完成，请先恢复后再归档。");
         var selectedRevision=selectionRevision;var root=capturedRoot ?? State.Settings.ArchiveRoot;var brand=capturedBrand??group.TargetBrand;var folder=capturedFolder??group.FolderName;
         // Freeze the source/reference set before leaving the UI thread.
         var snapshot=new PhotoGroup { Id=group.Id,Photos=new(group.Photos.Select(p=>p.Snapshot())) };
-        var references=new WorkspaceState { Groups=Groups.Select(g=>new PhotoGroup { Id=g.Id,Archived=g.Archived,Photos=new(g.Photos.Select(p=>new Photo { AssetId=p.AssetId,Excluded=p.Excluded })) }).ToList() };
+        var assetIds=snapshot.Photos.Where(p=>!p.Excluded && p.AssetId.Length>0).Select(p=>p.AssetId).ToHashSet();
+        var sharedIds=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var other in Groups)
+            if(other!=group && !other.Archived)
+                foreach(var photo in other.Photos)
+                    if(!photo.Excluded && assetIds.Contains(photo.AssetId)) sharedIds.Add(photo.AssetId);
+        var references=new WorkspaceState { Groups=sharedIds.Count==0?[]:[new PhotoGroup { Photos=new(sharedIds.Select(id=>new Photo { AssetId=id })) }] };
         await FlushWritesAsync();
         await Task.Run(()=>
         {
             if(Database.PhotoOperations().Any(o=>PhotoLifecycleService.Unfinished(o) && (o.GroupId==group.Id || o.SourceGroupId==group.Id))) throw new InvalidOperationException("本组照片操作尚未完成，请先恢复后再归档。");
-            if(Store.Jobs().Any(j=>j.GroupId==group.Id && j.Status is "Pending" or "Interrupted")) throw new InvalidOperationException("本组有中断操作，请从操作记录恢复。");
+            if(Database.JobsForGroup(group.Id).Any(j=>j.Status is "Pending" or "Interrupted")) throw new InvalidOperationException("本组有中断操作，请从操作记录恢复。");
         },ct);
-        var ui=SynchronizationContext.Current;
-        Task<T> OnUi<T>(Func<Task<T>> action)
-        {
-            if(ui is null)return action();
-            var done=new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            ui.Post(async _=>{try{done.SetResult(await action());}catch(OperationCanceledException){done.SetCanceled();}catch(Exception error){done.SetException(error);}},null);
-            return done.Task;
-        }
+        using var libraryWriter=await ArchiveBrowser.RootWriter.EnterAsync(root,ct);
+        var context=SynchronizationContext.Current;
         try {
+            CrashJournal.Trace("Archive.Plan.Begin",group.Id,snapshot.Photos.Count);
             var job=await Task.Run(()=>Archive.PlanAsync(snapshot,root,brand,folder,ct,references,
-                decide is null?null:(item,token)=>OnUi(()=>decide(item,token)),
-                (items,token)=>OnUi(async()=>{
+                decide is null?null:(item,token)=>OnUiAsync(context,()=>decide(item,token)),
+                (items,token)=>OnUiAsync(context,async()=>{
                     var paths=items.Select(item=>item.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     var photos=group.Photos.Where(p=>paths.Contains(Path.GetFullPath(p.Path))).ToList();
                     await RecycleInFileSlotAsync(group,photos,token,items);return true;
                 })),ct);
             if(job.Entries.Count==0)return;
+            CrashJournal.Trace("Archive.Move.Begin",group.Id,job.Entries.Count);
             await Task.Run(()=>Archive.ExecuteAsync(job,ct),ct);
+            CrashJournal.Trace("Archive.Move.End",group.Id,job.Entries.Count);
         } finally {
-            if(Groups.Contains(group))
-            {
-                var jobs=await Task.Run(Store.Jobs);
-                ArchiveService.Reconcile(new WorkspaceState { Groups=[group] },jobs);SaveGroup(group);
-            }
+            if(Groups.Contains(group)) await ReconcileArchiveAsync(group);
         }
-        if(Selected==group && selectionRevision==selectedRevision)
-        {
-            var i=Groups.IndexOf(group);Selected=Groups.Skip(i+1).FirstOrDefault(g=>!g.Archived) ?? Groups.FirstOrDefault(g=>!g.Archived) ?? group;
-            StructureUpdated?.Invoke();
-        }
+        if(autoAdvance) AdvanceAfterArchive(group,selectedRevision);
         Status="已归档；共享原图将在所有使用它的分组归档后删除。";
+    }
+    private static Task<T> OnUiAsync<T>(SynchronizationContext? context,Func<Task<T>> action)
+    {
+        if(context is null || SynchronizationContext.Current==context)return action();
+        var done=new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Post(async _=>
+        {
+            try {done.SetResult(await action());}
+            catch(OperationCanceledException error){done.SetCanceled(error.CancellationToken);}
+            catch(Exception error){done.SetException(error);}
+        },null);
+        return done.Task;
+    }
+    public void AdvanceAfterArchive(PhotoGroup group,long startingRevision)
+    {
+        if(!State.Settings.AutoAdvanceAfterArchive || !group.Archived || Selected!=group || selectionRevision!=startingRevision) return;
+        var i=Groups.IndexOf(group);
+        Selected=Groups.Skip(i+1).FirstOrDefault(g=>!g.Archived && !g.IsWorking)
+            ?? Groups.FirstOrDefault(g=>!g.Archived && !g.IsWorking) ?? group;
+        StructureUpdated?.Invoke();
+    }
+    private async Task ReconcileArchiveAsync(PhotoGroup group)
+    {
+        var snapshot=new PhotoGroup {Id=group.Id,Archived=group.Archived,State=group.State,Photos=new(group.Photos.Select(p=>p.Snapshot()))};
+        var paths=await Task.Run(()=>
+        {
+            ArchiveService.Reconcile(new WorkspaceState {Groups=[snapshot]},Database.JobsForGroup(snapshot.Id));
+            return snapshot.Photos.ToDictionary(p=>p.Id,p=>p.Path);
+        });
+        if(!Groups.Contains(group))return;
+        foreach(var photo in group.Photos)
+            if(paths.TryGetValue(photo.Id,out var path) && photo.Path!=path) photo.Path=path;
+        group.Archived=snapshot.Archived;group.State=snapshot.State;
+        SaveGroup(group);
     }
     public void Navigate(int delta) { if(Groups.Count>0) Selected=Groups[Math.Clamp((Selected is null?0:Groups.IndexOf(Selected))+delta,0,Groups.Count-1)]; }
     public async Task UndoLastAsync(CancellationToken ct)
     {
-        var job=Store.Jobs().FirstOrDefault(j=>j.Direction=="Archive" && j.Status=="Completed") ?? throw new InvalidOperationException("没有可撤销的归档。");
+        var job=(await ReadArchiveJobsAsync()).FirstOrDefault(j=>j.Direction=="Archive" && j.Status=="Completed") ?? throw new InvalidOperationException("没有可撤销的归档。");
         await ResumeOrUndoAsync(job,true,ct);
     }
     public async Task ResumeOrUndoAsync(ArchiveJob job,bool undo,CancellationToken ct)
     {
         var group=Groups.FirstOrDefault(g=>g.Id==job.GroupId);
+        CrashJournal.Trace(undo?"Archive.Undo.Begin":"Archive.Resume.Begin",job.GroupId,job.Entries.Count);
+        var destination=job.Entries.FirstOrDefault()?.Destination;
+        var jobRoot=string.IsNullOrEmpty(destination)?State.Settings.ArchiveRoot:Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(destination)))??State.Settings.ArchiveRoot;
+        using var libraryWriter=await ArchiveBrowser.RootWriter.EnterAsync(jobRoot,ct);
         try { await Task.Run(async ()=> { if(undo) await Archive.UndoAsync(job,ct);else await Archive.ExecuteAsync(job,ct); },ct); }
-        finally { if(group is not null) { ArchiveService.Reconcile(new WorkspaceState { Groups=[group] },await Task.Run(Store.Jobs));SaveGroup(group);GroupUpdated?.Invoke(group); } }
+        finally { if(group is not null && Groups.Contains(group)) await ReconcileArchiveAsync(group); }
+        CrashJournal.Trace(undo?"Archive.Undo.End":"Archive.Resume.End",job.GroupId,job.Entries.Count);
         Status=undo?"已撤销所选组，其他组的副本保持不变。":"中断操作已恢复。";
     }
     public async Task ClearNamingDataAsync()
     {
         if(Groups.Any(g=>g.IsWorking))throw new InvalidOperationException("请等待当前任务结束后再清除学习数据。");
-        await FlushWritesAsync();State.Names.Clear();State.Rules.Clear();State.NamingSamples.Clear();State.LocalNamingRules.Clear();SaveHeader();await FlushWritesAsync();Database.ClearNamingClicks();
+        await learningQueue.WaitAsync(shutdown.Token);
+        try
+        {
+            await FlushWritesAsync();State.Names.Clear();State.Rules.Clear();State.NamingSamples.Clear();State.LocalNamingRules.Clear();SaveHeader();
+            await FlushWritesAsync();await Task.Run(Database.ClearNamingClicks,shutdown.Token);
+        }
+        finally {learningQueue.Release();}
     }
     public string ExportNamingClicksCsv()=>Database.ExportNamingClicksCsv();
     public void Close()

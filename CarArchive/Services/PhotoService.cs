@@ -59,14 +59,15 @@ public sealed class PhotoService
     public async Task<string> EnsureThumbnailAsync(Photo photo,CancellationToken ct)
     {
         string? key=null;
+        var source=photo.Snapshot();
         try
         {
-            key=Key(photo,"thumb-full-v2");
+            key=await Task.Run(()=>Key(source,"thumb-full-v2"),ct);
             var path=await jobs.GetOrAdd(key,_=>new(()=>Task.Run(async ()=> {
                 await decoders.WaitAsync();
                 try {
                     var target=Path.Combine(cacheDirectory,key+"-thumb-full-v2.jpg"); if(File.Exists(target)) return target;
-                    var file=await StorageFile.GetFileFromPathAsync(await DecodePathAsync(photo,CancellationToken.None));
+                    var file=await StorageFile.GetFileFromPathAsync(await DecodePathAsync(source,CancellationToken.None));
                     var data=await CachedThumbnailAsync(file);
                     if(data is null)
                     {
@@ -80,25 +81,29 @@ public sealed class PhotoService
             return path;
         }
         catch(OperationCanceledException) { throw; }
-        catch(Exception e) { if(key is not null) jobs.TryRemove(key,out _);SetError(photo,e); return ""; }
+        catch(Exception e) { if(key is not null) jobs.TryRemove(key,out _);if(photo.Path==source.Path)SetError(photo,e);return ""; }
     }
     public async Task<string> EnsurePreviewAsync(Photo photo,CancellationToken ct)
     {
         string? key=null;
+        var source=photo.Snapshot();
         try
         {
-            ct.ThrowIfCancellationRequested();
-            if(!File.Exists(photo.Path) && File.Exists(photo.PreviewPath) && (Path.GetExtension(photo.PreviewPath).Equals(".jpg",StringComparison.OrdinalIgnoreCase) || Path.GetFileName(photo.PreviewPath).EndsWith("-preview-v4.png",StringComparison.OrdinalIgnoreCase)))
+            key=await Task.Run(()=>!File.Exists(source.Path) && File.Exists(source.PreviewPath) &&
+                (Path.GetExtension(source.PreviewPath).Equals(".jpg",StringComparison.OrdinalIgnoreCase) ||
+                 Path.GetFileName(source.PreviewPath).EndsWith("-preview-v4.png",StringComparison.OrdinalIgnoreCase))
+                ?null:Key(source,"preview-v4"),ct);
+            if(key is null)
             {
-                Publish(()=> { photo.Error="原图位置已变化，正在显示已保存的缓存预览；分类记录保持不变。";if(photo.Asset is not null) photo.Asset.Refresh(); });
-                return photo.PreviewPath;
+                if(photo.Path==source.Path)
+                    Publish(()=> { photo.Error="原图位置已变化，正在显示已保存的缓存预览；分类记录保持不变。";if(photo.Asset is not null) photo.Asset.Refresh(); });
+                return source.PreviewPath;
             }
-            key=Key(photo,"preview-v4");
             var path=await jobs.GetOrAdd(key,_=>new(()=>Task.Run(async ()=> {
                 await decoders.WaitAsync();
                 try {
                     var target=Path.Combine(cacheDirectory,key+"-preview-v4.png"); if(File.Exists(target)) return target;
-                    var file=await StorageFile.GetFileFromPathAsync(await DecodePathAsync(photo,CancellationToken.None)); using var stream=await file.OpenReadAsync(); var decoder=await BitmapDecoder.CreateAsync(stream);
+                    var file=await StorageFile.GetFileFromPathAsync(await DecodePathAsync(source,CancellationToken.None)); using var stream=await file.OpenReadAsync(); var decoder=await BitmapDecoder.CreateAsync(stream);
                     await AtomicWriteAsync(target,await EncodeAsync(decoder,2048,null,BitmapEncoder.PngEncoderId)); return target;
                 } finally { decoders.Release(); }
             }))).Value.WaitAsync(ct);
@@ -106,7 +111,7 @@ public sealed class PhotoService
             return path;
         }
         catch(OperationCanceledException) { throw; }
-        catch(Exception e) { if(key is not null) jobs.TryRemove(key,out _);SetError(photo,e); return ""; }
+        catch(Exception e) { if(key is not null) jobs.TryRemove(key,out _);if(photo.Path==source.Path)SetError(photo,e);return ""; }
     }
     public Task WarmClipboardEncoderAsync()=>Task.Run(async()=>{await ConnectivityImageAsync();});
     public async Task<byte[]> ClipboardJpegAsync(Photo photo,CancellationToken ct)

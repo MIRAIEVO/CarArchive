@@ -1,0 +1,5 @@
+Country boundaries: Natural Earth 1:110m, public domain. https://www.naturalearthdata.com/about/terms-of-use/
+Cities: GeoNames cities15000, CC BY 4.0. https://www.geonames.org/ and https://creativecommons.org/licenses/by/4.0/
+Derived compact offline coordinates, rounded; browsing shows nearest catalogued city, not street-level location.
+Manufacturer marks: car-logos-dataset v2.8.0, original artwork sources listed in Web/logos/index.json. https://github.com/filippofilip95/car-logos-dataset
+Current manufacturer and heritage marks are added from official websites, press kits and attributed archives. Each offline thumbnail includes its source URL in the index. Brand names and marks belong to their respective owners. A missing mark uses an initial badge.

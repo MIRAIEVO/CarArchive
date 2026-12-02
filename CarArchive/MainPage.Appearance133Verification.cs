@@ -21,6 +21,16 @@ public sealed partial class MainPage
             Settings_Click(this,new());
             for(var attempt=0;attempt<100&&!ModalOpen();attempt++)await Task.Delay(25);
             var dialog=OpenNativeDialog();
+            var maintenance=VisualDescendants(dialog).OfType<Button>().First(button=>button.Content is Grid maintenanceRow &&
+                VisualDescendants(maintenanceRow).OfType<TextBlock>().Any(text=>text.Text=="数据与维护"));
+            ((IInvokeProvider)new ButtonAutomationPeer(maintenance).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Task.Delay(100);
+            if(!VisualDescendants(dialog).OfType<Button>().Any(button=>button.Content?.ToString()=="检查更新"))
+                throw new Exception("The update action is missing from maintenance settings");
+            var back=VisualDescendants(dialog).OfType<Button>().Single(button=>
+                Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button)=="返回设置首页");
+            ((IInvokeProvider)new ButtonAutomationPeer(back).GetPattern(PatternInterface.Invoke)).Invoke();
+            await Task.Delay(100);
             var page=VisualDescendants(dialog).OfType<Button>().First(button=>button.Content is Grid row &&
                 VisualDescendants(row).OfType<TextBlock>().Any(text=>text.Text=="外观"));
             ((IInvokeProvider)new ButtonAutomationPeer(page).GetPattern(PatternInterface.Invoke)).Invoke();

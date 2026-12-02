@@ -1,6 +1,9 @@
-﻿# 版本说明
+# 版本说明
 
-当前版本：[1.3.3](release-notes-v1.3.3.md)。完整变化见 [CHANGELOG](../../CHANGELOG.md)。
+当前版本：[2.0](release-notes-v2.0.md)。完整变化见 [CHANGELOG](../../CHANGELOG.md)。
+
+- [2.0](release-notes-v2.0.md)
+- [1.4.2 体验版](release-notes-v1.4.2.md)
 
 - [1.4](release-notes-v1.4.md)
 

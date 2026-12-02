@@ -20,16 +20,16 @@ public sealed class GroupTaskCoordinator
         }
         var semaphore=fileOperation?archive:recognition;
         var acquired=false;
-        foreach(var group in targets) { group.TaskKind=kind; group.LastError=""; group.TaskState=GroupTaskState.Queued; changed(group); }
         try
         {
+            foreach(var group in targets) { group.TaskKind=kind; group.LastError=""; group.TaskState=GroupTaskState.Queued; changed(group); }
             await semaphore.WaitAsync(cts.Token); acquired=true;
             foreach(var group in targets) { group.TaskState=GroupTaskState.Running; changed(group); }
             await action(cts.Token);
             foreach(var group in targets) group.TaskState=GroupTaskState.Completed;
         }
         catch(OperationCanceledException) when(cts.IsCancellationRequested) { foreach(var group in targets) { group.TaskState=GroupTaskState.Canceled; group.LastError="已取消"; } }
-        catch(Exception e) { foreach(var group in targets) { group.LastError=e.Message; group.TaskState=GroupTaskState.Failed; } }
+        catch(Exception e) { foreach(var group in targets) { CrashJournal.Fault("Task."+kind,e,group.Id);group.LastError=e.Message; group.TaskState=GroupTaskState.Failed; } }
         finally
         {
             if(acquired) semaphore.Release();

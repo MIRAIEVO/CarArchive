@@ -108,18 +108,18 @@ public sealed partial class MainPage
     private Task FinishThumbnailTransitionAsync(int version) =>
         FinishTransitionAsync(ThumbnailTransitionCover, () => version == thumbnailTransitionVersion);
 
-    private static async Task FinishTransitionAsync(Canvas cover, Func<bool> isCurrent)
+    private async Task FinishTransitionAsync(Canvas cover, Func<bool> isCurrent)
     {
-        if (cover.Visibility != Visibility.Visible || !isCurrent()) return;
+        if (categoryClosed || !isCurrent() || cover.Visibility != Visibility.Visible) return;
         await NextLayoutFrameAsync();
-        if (!isCurrent()) return;
+        if (categoryClosed || !isCurrent()) return;
         await NextLayoutFrameAsync();
-        if (!isCurrent()) return;
+        if (categoryClosed || !isCurrent()) return;
         if (UiMotion.Enabled)
         {
             UiMotion.Fade(cover, 1, 0, 100);
             await Task.Delay(110);
         }
-        if (isCurrent()) ClearTransition(cover);
+        if (!categoryClosed && isCurrent()) ClearTransition(cover);
     }
 }

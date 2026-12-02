@@ -48,9 +48,155 @@ public sealed partial class MainPage
                 throw new Exception($"Archive or selection failed: source={File.Exists(source)}, comparison={File.Exists(existing)}, archived={group.Archived}, selected={VM.Selected?.Title}");
             VM.Selected=group;RenderSelection();
             if(!OpenBrandButton.IsEnabled)throw new Exception("Archived directory action disabled");
+            await VerifyArchiveConcurrencyAsync(directory,root,group,other);
             File.WriteAllText(Path.Combine(directory,"result.txt"),"Passed");
         }
         catch(Exception error){File.WriteAllText(Path.Combine(directory,"result.txt"),error.ToString());}
+    }
+
+    private async Task VerifyArchiveConcurrencyAsync(string directory,string root,PhotoGroup archived,PhotoGroup other)
+    {
+        await UndoSelectedMoveAsync(archived);
+        if(archived.Archived)throw new Exception("Initial undo did not restore the group");
+        archived.FolderName="Unique first";
+        other.FolderName="Unique second";
+        other.TargetBrand="BMW";
+        var spareSource=await FixtureImageAsync(Path.Combine(directory,"third.jpg"),320,240);
+        await VM.ImportAsync([spareSource],true,default);await VM.BackgroundImport;
+        var spare=VM.Selected!;
+        spare.TargetBrand="BMW";spare.FolderName="Untouched";
+        VM.State.Settings.AutoAdvanceAfterArchive=false;
+        VM.Selected=archived;RenderSelection();
+
+        async Task InvokeMenuAsync(MenuFlyoutItem item)
+        {
+            ((MenuFlyout)GroupList.ContextFlyout).ShowAt(GroupList);
+            await Task.Delay(140);
+            if(!item.IsEnabled)throw new Exception("Group context command disabled: "+item.Name);
+            ((IInvokeProvider)new MenuFlyoutItemAutomationPeer(item).GetPattern(PatternInterface.Invoke)).Invoke();
+        }
+        async Task UntilAsync(Func<bool> condition)
+        {
+            for(var attempt=0;attempt<240 && !condition();attempt++)await Task.Delay(25);
+            if(!condition())throw new TimeoutException("Timed out waiting for the group operation: "+VM.Status);
+        }
+        async Task TestFileWorkAsync(Func<Task> start,Action whileMoving)
+        {
+            var uiThread=Environment.CurrentManagedThreadId;
+            var started=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release=new ManualResetEventSlim();
+            VM.Archive.DiagnosticTrace=message=>
+            {
+                if(message.StartsWith("Journal Done ",StringComparison.Ordinal) && started.TrySetResult(Environment.CurrentManagedThreadId))
+                    release.Wait(TimeSpan.FromSeconds(10));
+            };
+            Task? operation=null;
+            try
+            {
+                operation=start();
+                if(await started.Task.WaitAsync(TimeSpan.FromSeconds(8))==uiThread)throw new Exception("File operation ran on the dispatcher");
+                whileMoving();
+            }
+            finally
+            {
+                release.Set();
+                if(operation is not null)await operation;
+                VM.Archive.DiagnosticTrace=null;
+            }
+        }
+        await TestFileWorkAsync(ArchiveCoreAsync,()=>
+        {
+            if(!GroupList.IsEnabled || !archived.IsWorking)throw new Exception("Archive disabled the group list");
+            GroupList.SelectedItem=spare;
+            if(VM.Selected!=spare)throw new Exception("Selection did not change during a file write");
+            GroupList.SelectedItem=archived;
+        });
+        if(!archived.Archived || VM.Selected!=archived)throw new Exception("Auto-advance switch did not retain selection");
+        await TestFileWorkAsync(()=>UndoSelectedMoveAsync(archived),()=>
+        {
+            GroupList.SelectedItem=spare;
+            if(VM.Selected!=spare)throw new Exception("Selection did not change during reverse file work");
+        });
+        if(archived.Archived || VM.Selected!=spare || Directory.Exists(Path.Combine(root,"BMW","Unique first")))
+            throw new Exception("Reversal did not preserve selection or remove its empty folder");
+
+        VM.Selected=archived;RenderSelection();
+        GroupList.SelectedItems.Add(other);
+        if(SelectedGroups().Length!=2)throw new Exception("Fixture could not multiselect two groups");
+        other.TargetBrand="";
+        UpdateGroupContextAvailability(SelectedGroups());
+        if(ArchiveGroupsMenu.IsEnabled)throw new Exception("Archive enabled with a missing brand");
+        other.TargetBrand="BMW";
+        await InvokeMenuAsync(ArchiveGroupsMenu);
+        await UntilAsync(()=>archived.Archived && other.Archived && !archived.IsWorking && !other.IsWorking);
+        if(spare.Archived || !File.Exists(spareSource) || !Directory.Exists(Path.Combine(root,"BMW","Unique second")))
+            throw new Exception("Batch archive ignored the selection");
+        await InvokeMenuAsync(UndoSelectedGroupsMenu);
+        await UntilAsync(()=>!archived.Archived && !other.Archived && !archived.IsWorking && !other.IsWorking);
+        if(!File.Exists(archived.Photos[0].Path) || !File.Exists(other.Photos[0].Path))
+            throw new Exception("Batch undo failed to restore both files");
+        VM.State.Settings.AutoAdvanceAfterArchive=true;
+        GroupList.SelectedItem=archived;
+        VM.Selected=archived;RenderSelection();
+        await ArchiveCoreAsync();
+        if(!archived.Archived || VM.Selected!=other)throw new Exception("Enabled auto-advance did not choose the next pending group");
+        await VerifyArchiveCompletionLoadAsync(directory,root,archived,other,spare);
+    }
+
+    private async Task VerifyArchiveCompletionLoadAsync(string directory,string root,PhotoGroup archived,PhotoGroup other,PhotoGroup last)
+    {
+        await Task.Run(()=>
+        {
+            for(var index=0;index<1200;index++)
+                Directory.CreateDirectory(Path.Combine(root,$"Fixture {index/20}",$"Model {index} (1st)"));
+        });
+        var fixture=await Task.Run(()=>
+        {
+            var samples=new List<NamingLearningSample>();
+            var rules=new List<LocalNamingRule>();
+            for(var index=0;index<1800;index++)
+            {
+                var car=new CarIdentity {Brand="Fixture",Series=$"Series {index}",Variant=$"Series {index} Touring",Generation="1st"};
+                var sample=new NamingLearningSample {Identity=car,GeneratedName=car.Variant,FinalName=car.Variant};
+                samples.Add(sample);
+                rules.Add(new() {Brand=car.Brand,Kind="Exact",IdentityKey=car.NamingKey,To=car.Variant,SourceBacked=true,SampleIds=[sample.Id]});
+            }
+            return (Samples:samples,Rules:rules);
+        });
+        VM.State.NamingSamples=fixture.Samples;
+        VM.State.LocalNamingRules=fixture.Rules;
+        VM.SaveHeader();
+        other.Confirmed=new(){Brand="BMW",Series="X1",Variant="X1",Generation="1st"};
+        last.Confirmed=new(){Brand="BMW",Series="X2",Variant="X2",Generation="2nd"};
+        VM.Selected=last;RenderSelection();
+        await VM.PrepareNamingGuideAsync();
+        var previousGuide=VM.Naming.Guide;
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        var previous=clock.Elapsed;
+        var longest=TimeSpan.Zero;
+        var timer=DispatcherQueue.CreateTimer();timer.Interval=TimeSpan.FromMilliseconds(20);
+        timer.Tick+=(_,_)=>{var now=clock.Elapsed;var gap=now-previous;if(gap>longest)longest=gap;previous=now;};
+        timer.Start();
+        var selections=0;
+        try
+        {
+            await ArchiveGroupsAsync([other,last]);
+            while(clock.Elapsed<TimeSpan.FromSeconds(25))
+            {
+                if(ModalOpen())throw new Exception("Final archive presented a modal window");
+                var next=selections%2==0?archived:other;
+                GroupList.SelectedItem=next;
+                if(VM.Selected!=next)throw new Exception("Final archive maintenance blocked group selection");
+                selections++;
+                if(selections>10 && VM.Naming.Guide!=previousGuide && VM.State.NamingSamples.Any(sample=>sample.Identity.Series=="X2"))break;
+                await Task.Delay(35);
+            }
+        }
+        finally {timer.Stop();}
+        if(!other.Archived || !last.Archived || VM.Naming.Guide==previousGuide ||
+            !VM.State.NamingSamples.Any(sample=>sample.Identity.Series=="X2"))throw new Exception("Archive maintenance did not complete");
+        File.WriteAllText(Path.Combine(directory,"completion-responsiveness.txt"),$"{selections} selection changes; longest UI timer interval {longest.TotalMilliseconds:F0} ms");
+        if(longest>TimeSpan.FromMilliseconds(600))throw new Exception($"Archive maintenance stalled the UI timer for {longest.TotalMilliseconds:F0} ms");
     }
 }
 #endif

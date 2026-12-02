@@ -118,8 +118,16 @@ public sealed partial class StateStore : IStateStore, IPhotoOperationStore
     }
     public Action CaptureHeader(WorkspaceState state)
     {
-        var json=Header(state);
-        return ()=> { lock(gate) { using var db=Open(); Execute(db,null,"INSERT INTO workspace VALUES(1,$json) ON CONFLICT(id) DO UPDATE SET json=$json",json); } };
+        var snapshot=state.SnapshotNaming();
+        snapshot.Settings=JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(state.Settings,Json),Json)!;
+        snapshot.WorkspaceId=state.WorkspaceId;
+        snapshot.BatchId=state.BatchId;
+        snapshot.BatchCalls=state.BatchCalls;
+        return ()=>
+        {
+            var json=Header(snapshot);
+            lock(gate) { using var db=Open(); Execute(db,null,"INSERT INTO workspace VALUES(1,$json) ON CONFLICT(id) DO UPDATE SET json=$json",json); }
+        };
     }
     public void Save(WorkspaceState state)=>CaptureSave(state)();
     public void SaveGroup(PhotoGroup group)=>CaptureGroup(group)();
@@ -134,8 +142,21 @@ public sealed partial class StateStore : IStateStore, IPhotoOperationStore
         using var cmd=db.CreateCommand(); cmd.Transaction=transaction; cmd.CommandText=sql;
         cmd.Parameters.AddWithValue("$json",json); if(id is not null) cmd.Parameters.AddWithValue("$id",id); cmd.Parameters.AddWithValue("$index",index); cmd.ExecuteNonQuery();
     }
-    public List<ArchiveJob> Jobs()
+    public List<ArchiveJob> Jobs()=>ReadJobs(null);
+    public List<ArchiveJob> JobsForGroup(string groupId)=>ReadJobs(groupId);
+    private List<ArchiveJob> ReadJobs(string? groupId)
     {
-        lock(gate) { using var db=Open(); using var cmd=db.CreateCommand(); cmd.CommandText="SELECT json FROM jobs"; using var reader=cmd.ExecuteReader(); var result=new List<ArchiveJob>(); while(reader.Read()) result.Add(JsonSerializer.Deserialize<ArchiveJob>(reader.GetString(0),Json)!); return result.OrderByDescending(j=>j.CreatedAt).ToList(); }
+        using var db=Open();
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT json FROM jobs";
+        if(groupId is not null)
+        {
+            cmd.CommandText+=" WHERE json_extract(json,'$.GroupId')=$groupId";
+            cmd.Parameters.AddWithValue("$groupId",groupId);
+        }
+        using var reader=cmd.ExecuteReader();
+        var result=new List<ArchiveJob>();
+        while(reader.Read()) result.Add(JsonSerializer.Deserialize<ArchiveJob>(reader.GetString(0),Json)!);
+        return result.OrderByDescending(j=>j.CreatedAt).ToList();
     }
 }

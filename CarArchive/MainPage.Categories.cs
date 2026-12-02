@@ -7,6 +7,7 @@ namespace CarArchive;
 public sealed partial class MainPage
 {
     private IReadOnlyList<CategorySuggestion> categoryItems = [];
+    private IReadOnlyDictionary<string,string[]> categoryFolders=new Dictionary<string,string[]>(StringComparer.OrdinalIgnoreCase);
     private CategorySearchIndex categorySearch=new([]);
     private string categorySignature = "";
     private string? suggestionsGroupId;
@@ -15,6 +16,15 @@ public sealed partial class MainPage
     private CancellationTokenSource? categoryCancellation;
     private int categoryVersion;
     private Task categoryRefresh = Task.CompletedTask;
+    private int archiveCatalogRevision;
+
+    private async Task ScheduleArchiveCatalogRefreshAsync()
+    {
+        var revision=++archiveCatalogRevision;
+        await Task.Delay(300);
+        if(categoryClosed || revision!=archiveCatalogRevision || VM.Groups.Any(group=>group.IsWorking && group.TaskKind is "归档" or "恢复归档" or "撤销"))return;
+        await RefreshCategoryCatalogAsync(true);
+    }
 
     private string CategorySignature() => VM.State.Settings.ArchiveRoot.Trim();
 
@@ -35,6 +45,7 @@ public sealed partial class MainPage
         if (changed)
         {
             categoryItems = [];
+            categoryFolders=new Dictionary<string,string[]>(StringComparer.OrdinalIgnoreCase);
             categorySearch=new([]);brandItems=[];brandSearch=new([]);
             CloseFolderSuggestions();CloseBrandSuggestions();
             UpdateExistingCategories();
@@ -45,14 +56,17 @@ public sealed partial class MainPage
         {
             try
             {
-                var (result,search,brands,brandIndex) = await Task.Run(() =>
+                var (result,search,brands,brandIndex,folders) = await Task.Run(() =>
                 {
                     var catalog=CategoryCatalogService.Scan(root,ct);
                     var brands=(catalog.BrandDirectories ?? []).Select(name=>new CategorySuggestion(name,name,Path.Combine(root,name),true)).ToArray();
-                    return (catalog,new CategorySearchIndex(catalog.Items,guide),brands,new CategorySearchIndex(brands));
+                    var folders=catalog.Items.Where(item=>item.Exists).GroupBy(item=>item.BrandDirectory,StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(group=>group.Key,group=>group.Select(item=>item.FolderName).OrderBy(name=>name,StringComparer.OrdinalIgnoreCase).ToArray(),StringComparer.OrdinalIgnoreCase);
+                    return (catalog,new CategorySearchIndex(catalog.Items,guide),brands,new CategorySearchIndex(brands),folders);
                 }, ct);
                 if (categoryClosed || ct.IsCancellationRequested || version != categoryVersion) return;
                 categoryItems = result.Items;
+                categoryFolders=folders;
                 categorySearch=search;brandItems=brands;brandSearch=brandIndex;
                 UpdateExistingCategories();
                 if (folderSuggestionsActive && InputFocused(FolderEdit)) UpdateFolderSuggestions();
@@ -162,8 +176,8 @@ public sealed partial class MainPage
         rendering = true;
         try
         {
-            ExistingBox.ItemsSource = categoryItems.Where(item => item.Exists && item.BrandDirectory.Equals(TargetBrandEdit.Text.Trim(), StringComparison.OrdinalIgnoreCase))
-                .Select(item => item.FolderName).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+            var folders=categoryFolders.GetValueOrDefault(TargetBrandEdit.Text.Trim());
+            if(!ReferenceEquals(ExistingBox.ItemsSource,folders))ExistingBox.ItemsSource=folders;
             ExistingBox.SelectedItem = null;
         }
         finally { rendering = wasRendering; }
@@ -184,7 +198,7 @@ public sealed partial class MainPage
         catch (ArgumentException) { text = "名称或品牌目录无效，请修改后归档"; }
         if(displayed is not null)
         {
-            var recognized=displayed.Confirmed.Brand.Length>0?VM.Naming.ResolveBrand(displayed.Confirmed,VM.State):"";
+            var recognized=displayed.ManualTargetBrand && displayed.Confirmed.Brand.Length>0?VM.Naming.ResolveBrand(displayed.Confirmed,VM.State):"";
             RuleText.Text=displayed.AppliedRule+(displayed.ManualTargetBrand && recognized.Length>0 && !recognized.Equals(brand,StringComparison.OrdinalIgnoreCase)?$" · 手动品牌目录：{brand}；识别品牌：{recognized}":"");
             ToolTipService.SetToolTip(RuleText,RuleText.Text);
         }
@@ -199,7 +213,7 @@ public sealed partial class MainPage
         try
         {
             var path=Path.Combine(root,NamingService.SafeSegment(TargetBrandEdit.Text));
-            return Directory.Exists(path)?path:null;
+            return path;
         }
         catch(ArgumentException){return null;}
     }
@@ -209,6 +223,7 @@ public sealed partial class MainPage
         if(directory is null){VM.Status="品牌目录不存在，请检查归档根目录与品牌。";return;}
         try
         {
+            if(!await Task.Run(()=>Directory.Exists(directory))){VM.Status="品牌目录不存在，请检查归档根目录与品牌。";return;}
             if(!await Windows.System.Launcher.LaunchFolderPathAsync(directory))VM.Status="无法打开品牌目录。";
         }
         catch(Exception error){VM.Status=error.Message;}

@@ -41,6 +41,9 @@ public sealed partial class MainPage
             var openTrash=new Button { Content="打开回收站" };openTrash.Click+=OpenRecycleBin_Click;
             var maintenanceStatus=Paragraph("");var exportNaming=new Button{Content="导出记住名称日志 CSV（最近 1000 条）"};naming.Children.Add(exportNaming);exportNaming.Click+=async(_,_)=>{try{await ExportNamingLogAsync();}catch(Exception error){maintenanceStatus.Text=error.Message;}};
             var maintenance=new StackPanel { Spacing=8 };foreach(var element in new FrameworkElement[]{Paragraph(ViewModels.MainViewModel.DataDirectory),openData,importData,clearCache,logs,openTrash,maintenanceStatus}) maintenance.Children.Add(element);
+            var autoAdvance=new ToggleSwitch {Header="归档完成后自动跳到下一组",IsOn=settings.AutoAdvanceAfterArchive,OnContent="开启",OffContent="关闭"};
+            autoAdvance.Toggled+=(_,_)=>{settings.AutoAdvanceAfterArchive=autoAdvance.IsOn;VM.SaveHeader();};
+            maintenance.Children.Insert(0,autoAdvance);
             var clearNames=new Button {Content="删除现有记住命名数据"};naming.Children.Add(clearNames);
             var clearCrashes=new Button {Content="删除崩溃日志"};maintenance.Children.Add(clearCrashes);
             var appearance=new ComboBox {Header="界面主题",ItemsSource=new[]{"跟随系统","浅色","深色"},
@@ -62,6 +65,7 @@ public sealed partial class MainPage
             importData.Click+=async(_,_)=> { try { var source=await PickFolderAsync();if(source is null) return;maintenanceStatus.Text=File.Exists(Path.Combine(source,"cararchive.db"))?"已选择："+source+"\n当前版本已打开数据库，不会覆盖或合并。请解压一份新的便携包，启动时选择此目录导入。迁移前关闭本版本。":"该目录没有 cararchive.db，请选择旧版本 Data 或原本机数据目录。"; } catch(Exception error) { maintenanceStatus.Text=error.Message; } };
             clearCache.Click+=async(_,_)=> { clearCache.IsEnabled=false;try { maintenanceStatus.Text=await ClearRebuildableCacheAsync(); } catch(Exception error) { maintenanceStatus.Text=error.Message; } finally { clearCache.IsEnabled=true; } };
             using var checkCts=new CancellationTokenSource();
+            maintenance.Children.Insert(0,BuildUpdateSettings(checkCts.Token));
             var refreshing=false;
             var provider=Enum.IsDefined(settings.Provider)?settings.Provider:RecognitionProvider.Gemini;
             var profile=settings.Profile(provider);
@@ -149,7 +153,7 @@ public sealed partial class MainPage
         if(VM.Busy) return;
         try
         {
-            var jobs=VM.Store.Jobs();
+            var jobs=await VM.ReadArchiveJobsAsync();
             var list=new ListView { ItemsSource=jobs.Select(j=>$"{j.CreatedAt:MM-dd HH:mm} · {(j.Direction=="Archive"?"归档":"撤销")} · {j.Status} · {j.Entries.Count(x=>x.Stage=="Done")}/{j.Entries.Count} 张").ToList(),MaxHeight=220,MinWidth=500 };
             var details=Paragraph("选择记录可查看每一张照片的源位置、目标位置、阶段和错误。中断任务不会在启动时自动执行。");
             list.SelectionChanged+=(_,_)=> { if(list.SelectedIndex>=0) { var j=jobs[list.SelectedIndex]; details.Text=string.Join("\n\n",j.Entries.Select(x=>$"{x.Stage}\n{x.Source}\n→ {x.Destination}"+(x.Error.Length>0?"\n错误："+x.Error:""))); } };
@@ -189,9 +193,11 @@ public sealed partial class MainPage
             }
             list.SelectionChanged+=(_,_)=>ShowRule();Reload();
             var feedback=Paragraph("车系规则至少两个不同配置，品牌规则至少三个不同车系。规则只影响命名，不构成识别证据。");
-            approve.Click+=(_,_)=> { try { if(list.SelectedItem is not LocalNamingRule rule) return;var edited=JsonSerializer.Deserialize<LocalNamingRule>(JsonSerializer.Serialize(rule,StateStore.Json),StateStore.Json)!;edited.Brand=brand.Text.Trim();edited.Family=family.Text.Trim();edited.From=from.Text.Trim();edited.To=LatinText.English(to.Text.Trim());edited.Enabled=enabled.IsOn;LocalNamingLearning.ValidateRule(edited);edited.Approved=true;edited.ManuallyEdited=true;var i=VM.State.LocalNamingRules.IndexOf(rule);VM.State.LocalNamingRules[i]=edited;LocalNamingLearning.Reconcile(VM.State);VM.SaveHeader();Reload();list.SelectedItem=edited;feedback.Text="已保存；明确补充要求始终优先。"; } catch(Exception error) { feedback.Text=error.Message; } };
-            disable.Click+=(_,_)=> { if(list.SelectedItem is LocalNamingRule rule) { rule.Enabled=false;rule.Approved=false;LocalNamingLearning.Reconcile(VM.State);VM.SaveHeader();Reload();feedback.Text="已撤回，不再影响新名称。"; } };
-            delete.Click+=(_,_)=> { if(list.SelectedItem is LocalNamingRule rule) { VM.State.LocalNamingRules.Remove(rule);LocalNamingLearning.Reconcile(VM.State);VM.SaveHeader();Reload(); } };
+            LocalNamingRule? SelectedRule()=>list.SelectedItem is LocalNamingRule displayedRule
+                ?VM.State.LocalNamingRules.FirstOrDefault(rule=>rule.Id==displayedRule.Id):null;
+            approve.Click+=(_,_)=> { try { if(SelectedRule() is not {} rule) return;var edited=JsonSerializer.Deserialize<LocalNamingRule>(JsonSerializer.Serialize(rule,StateStore.Json),StateStore.Json)!;edited.Brand=brand.Text.Trim();edited.Family=family.Text.Trim();edited.From=from.Text.Trim();edited.To=LatinText.English(to.Text.Trim());edited.Enabled=enabled.IsOn;LocalNamingLearning.ValidateRule(edited);edited.Approved=true;edited.ManuallyEdited=true;var i=VM.State.LocalNamingRules.IndexOf(rule);VM.State.LocalNamingRules[i]=edited;LocalNamingLearning.Reconcile(VM.State);VM.SaveHeader();Reload();list.SelectedItem=edited;feedback.Text="已保存；明确补充要求始终优先。"; } catch(Exception error) { feedback.Text=error.Message; } };
+            disable.Click+=(_,_)=> { if(SelectedRule() is {} rule) { rule.Enabled=false;rule.Approved=false;LocalNamingLearning.Reconcile(VM.State);VM.SaveHeader();Reload();feedback.Text="已撤回，不再影响新名称。"; } };
+            delete.Click+=(_,_)=> { if(SelectedRule() is {} rule) { VM.State.LocalNamingRules.Remove(rule);LocalNamingLearning.Reconcile(VM.State);VM.SaveHeader();Reload(); } };
             var actions=new StackPanel { Orientation=Orientation.Horizontal,Spacing=6 };foreach(var button in new[]{approve,disable,delete}) actions.Children.Add(button);
             var export=new Button { Content="导出命名样本与规则（JSON）" };
             export.Click+=async(_,_)=> { try { var picker=new FileSavePicker { SuggestedFileName="CarArchive-naming" };picker.FileTypeChoices.Add("JSON",new List<string>{".json"});WinRT.Interop.InitializeWithWindow.Initialize(picker,WindowHandle);var file=await picker.PickSaveFileAsync();if(file is not null) await FileIO.WriteTextAsync(file,LocalNamingLearning.Export(VM.State)); } catch(Exception error) { feedback.Text=error.Message; } };

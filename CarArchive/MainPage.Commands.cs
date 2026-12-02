@@ -24,13 +24,13 @@ public sealed partial class MainPage
         return id switch {
             "recognize"=>VM.SelectedCanRecognize,"verify"=>VM.Selected is { Photos.Count:>0 },
             "archive"=>VM.SelectedCanArchiveAction && (VM.Selected?.Archived==true || VM.State.Settings.ArchiveRoot.Length>0),
-            "redoEdit"=>VM.CanEditHistory(null,true) || VM.Store.Jobs().Any(j=>j.Status=="Undone" && VM.Groups.Any(g=>g.Id==j.GroupId)),
+            "redoEdit"=>VM.CanEditHistory(null,true) || VM.Groups.Any(g=>!g.Archived && !g.IsWorking),
             "previous" or "next"=>VM.Groups.Count>0,
             "removeGroups"=>!VM.Busy && GroupList.SelectedItems.OfType<PhotoGroup>().Any() && GroupList.SelectedItems.OfType<PhotoGroup>().All(g=>!g.IsWorking),
             "removePhotos"=>VM.SelectedEditable && PhotoList.SelectedItems.Count>0,
             "recycleGroups"=>!VM.Busy && GroupList.SelectedItems.OfType<PhotoGroup>().Any() && GroupList.SelectedItems.OfType<PhotoGroup>().All(g=>g.Editable),
             "recyclePhotos"=>VM.SelectedEditable && PhotoList.SelectedItems.Count>0,
-            "undoArchive"=>VM.CanEditHistory(null,false) || VM.Store.Jobs().Any(j=>j.Direction=="Archive" && j.Status=="Completed"),_=>false };
+            "undoArchive"=>VM.CanEditHistory(null,false) || VM.Groups.Any(g=>g.Archived && !g.IsWorking),_=>false };
     }
     private void ExecuteCommand(string id,object sender,RoutedEventArgs e)
     {
@@ -47,8 +47,25 @@ public sealed partial class MainPage
             case "recycleGroups":RecycleGroupsCoreAsync().Forget(VM);break;case "recyclePhotos":RecyclePhotosCoreAsync().Forget(VM);break;
         }
     }
-    private async Task GlobalRedoAsync() {var job=VM.Store.Jobs().Where(j=>j.Direction=="Archive" && j.Status=="Undone" && VM.Groups.Any(g=>g.Id==j.GroupId)).OrderByDescending(j=>j.UndoneAt??j.CreatedAt).FirstOrDefault();if(VM.LatestRedoTicks>(job?.UndoneAt?.UtcTicks??job?.CreatedAt.UtcTicks??0)){await VM.RestoreEditAsync(null,true);RenderSelection();}else if(job is not null)await RedoArchiveAsync(job);}
-    private async Task GlobalUndoAsync() { var latestArchive=VM.Store.Jobs().Where(j=>j.Direction=="Archive" && j.Status=="Completed" && VM.Groups.Any(g=>g.Id==j.GroupId)).OrderByDescending(j=>j.CreatedAt).FirstOrDefault();if(VM.LatestEditTicks> (latestArchive?.CreatedAt.UtcTicks??0)) { await VM.RestoreEditAsync(null,false);RenderSelection(); } else await UndoCoreAsync(); }
+    private Task GlobalRedoAsync()=>ApplyLatestHistoryAsync(true);
+    private Task GlobalUndoAsync()=>ApplyLatestHistoryAsync(false);
+    private async Task ApplyLatestHistoryAsync(bool redo)
+    {
+        FlushEditor();await VM.FlushWritesAsync();
+        var jobs=await VM.ReadArchiveJobsAsync();
+        var groups=VM.Groups.Where(g=>!g.IsWorking && g.Archived!=redo).ToDictionary(g=>g.Id);
+        var job=jobs.Where(j=>j.Direction=="Archive" && j.Status==(redo?"Undone":"Completed") && groups.ContainsKey(j.GroupId))
+            .OrderByDescending(j=>redo?j.UndoneAt??j.CreatedAt:j.CreatedAt).FirstOrDefault();
+        var jobTicks=(redo?job?.UndoneAt??job?.CreatedAt:job?.CreatedAt)?.UtcTicks??0;
+        if((redo?VM.LatestRedoTicks:VM.LatestEditTicks)>jobTicks)
+        {await VM.RestoreEditAsync(null,redo);if(!categoryClosed)RenderSelection();}
+        else if(job is not null)
+        {
+            if(redo)await RedoArchiveAsync(job);
+            else await UndoSelectedMoveAsync(groups[job.GroupId]);
+        }
+        else VM.Status=redo?"没有可重做的操作。":"没有可撤回的操作。";
+    }
     private void Commands_KeyDown(object sender,KeyRoutedEventArgs e)
     {
         if(e.Handled) return;

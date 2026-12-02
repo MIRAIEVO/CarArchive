@@ -1,8 +1,11 @@
-﻿param([string]$Version='1.4.1',[switch]$NoRestore)
+﻿param([string]$Version='2.0',[switch]$NoRestore,[string]$PackageSuffix='',[string]$OutputDirectory='')
 $ErrorActionPreference='Stop'
 $repositoryRoot=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if($Version -notmatch '^[0-9]+(?:[.][0-9]+){1,3}$'){throw 'Invalid package version'}
-$releaseRoot=Join-Path $repositoryRoot ('artifacts\CarArchive-'+$Version)
+if($PackageSuffix -and $PackageSuffix -notmatch '^[a-zA-Z0-9-]+$'){throw 'Invalid package suffix'}
+$packageVersion=if($PackageSuffix){$Version+'-'+$PackageSuffix}else{$Version}
+$artifactsDirectory=if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $repositoryRoot 'artifacts'}
+$releaseRoot=Join-Path $artifactsDirectory ('CarArchive-'+$packageVersion)
 if(Test-Path -LiteralPath $releaseRoot){$releaseRoot+='-'+(Get-Date -Format 'yyyyMMdd-HHmmss')}
 $program=Join-Path $releaseRoot 'Program'
 $docs=Join-Path $releaseRoot 'Documentation'
@@ -14,8 +17,11 @@ if($NoRestore){$publish+='--no-restore'}
 & dotnet @publish
 if($LASTEXITCODE -ne 0){throw 'CarArchive publish failed'}
 if([version]$Version -ge [version]'1.4'){
-    $standalone=Join-Path $repositoryRoot ("artifacts\DuplicateChecker-"+$Version+"-windows-x64.zip")
+    $standalone=Join-Path $artifactsDirectory ("DuplicateChecker-"+$packageVersion+"-windows-x64.zip")
     & (Join-Path $repositoryRoot 'Tools\DuplicateChecker\Publish.ps1') -OutputDirectory $tool -ZipPath $standalone -NoRestore:$NoRestore
+}
+if([version]$Version -ge [version]'2.0'){
+    & (Join-Path $repositoryRoot 'Tools\ArchiveBrowser\Publish.ps1') -OutputDirectory (Join-Path $releaseRoot 'Tools\ArchiveBrowser') -ZipPath (Join-Path $artifactsDirectory ('ArchiveBrowser-'+$packageVersion+'-windows-x64.zip')) -NoRestore:$NoRestore
 }
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if(!(Test-Path -LiteralPath $csc)){throw 'Windows .NET Framework compiler not found'}
@@ -69,7 +75,7 @@ $forbidden=Get-ChildItem -LiteralPath $releaseRoot -File -Recurse | Where-Object
 }
 if($forbidden){throw 'Unexpected workspace database or credential in release output.'}
 if(@(Get-ChildItem -LiteralPath $releaseRoot -File).Count -ne 1 -or !(Test-Path -LiteralPath $launcher)){throw 'The package root must contain only the launcher EXE.'}
-$zip=Join-Path $repositoryRoot ('artifacts\CarArchive-'+$Version+'-windows-x64.zip')
+$zip=Join-Path $artifactsDirectory ('CarArchive-'+$packageVersion+'-windows-x64.zip')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 if(Test-Path -LiteralPath $zip){Remove-Item -LiteralPath $zip -Force}
 [IO.Compression.ZipFile]::CreateFromDirectory($releaseRoot,$zip,[IO.Compression.CompressionLevel]::Optimal,$false)

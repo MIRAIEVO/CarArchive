@@ -11,6 +11,7 @@ public sealed class NamingGuide
     private NamingGuideIndex? index;
     // A guide is a snapshot: rebuild/replace it when its sources change.
     internal NamingGuideIndex Index => LazyInitializer.EnsureInitialized(ref index, () => new NamingGuideIndex(this));
+    public void PrepareIndex()=>_ = Index;
     public string SourceRoot { get; set; } = "";
     public string SourceStateHash { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;

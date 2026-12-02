@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>车影图库</title><link rel="stylesheet" href="gallery.css"></head><body>
+<header aria-label="图库工具栏">
+  <div class="tools">
+    <button id="root" title="选择图库"><span class="glyph">&#xE838;</span><span class="toolbar-label">目录</span></button>
+    <button id="view" title="视图" aria-haspopup="dialog" aria-expanded="false"><span class="glyph">&#xE80A;</span><span class="toolbar-label">视图</span></button>
+    <button id="settings" class="glyph" aria-label="图库设置" title="图库设置">&#xE712;</button>
+  </div>
+</header>
+<main><section aria-label="图库内容">
+<div class="location">
+    <div class="history"><button id="back" class="glyph" aria-label="返回" title="返回（Alt + ←）">&#xE72B;</button><button id="forward" class="glyph" aria-label="前进" title="前进（Alt + →）">&#xE72A;</button><button id="refresh" class="glyph" aria-label="刷新" title="重新扫描">&#xE72C;</button></div>
+  <nav class="crumb" aria-label="当前位置"><button id="home">图库</button><button id="brandCrumb" hidden></button><span id="modelCrumb"></span></nav>
+  <span id="status" role="status">正在打开图库…</span>
+</div>
+<div class="heading">
+  <h1 id="heading">品牌</h1>
+  <div class="actions">
+    <input id="folderSearch" type="search" aria-label="查找目录" placeholder="查找品牌">
+    <button id="rename" hidden>重命名目录</button><button id="showMedia">查看全部媒体</button>
+  </div>
+</div>
+<div id="viewMenu" role="dialog" aria-label="视图" hidden>
+  <fieldset><legend>布局</legend>
+    <label><input type="radio" name="layout" value="grid">图标</label>
+    <label><input type="radio" name="layout" value="list">列表</label>
+  </fieldset>
+  <fieldset><legend>图标尺寸</legend>
+    <label><input type="radio" name="size" value="small">小</label>
+    <label><input type="radio" name="size" value="medium">中</label>
+    <label><input type="radio" name="size" value="large">大</label>
+  </fieldset>
+  <label class="order">排列方式<select id="sort" aria-label="排列方式">
+    <option value="name">名称 A–Z</option><option value="name_desc">名称 Z–A</option>
+    <option value="recent">最新优先</option><option value="old">最早优先</option><option value="size">数量／大小</option>
+  </select></label>
+</div>
+<div id="filters" hidden><input id="search" type="search" placeholder="车系、文件名"><select id="kind" aria-label="文件类型"><option value="">全部类型</option><option value="photo">照片</option><option value="video">视频</option></select><input id="after" type="date" aria-label="起始日期"><span>—</span><input id="before" type="date" aria-label="结束日期"><input id="place" placeholder="国家、城市或未知" aria-label="地点"></div>
+<div id="commands" hidden><b id="count">已选 0 项</b><button data-act="copy">复制</button><button data-act="move">剪切</button><button id="paste">粘贴到此车型</button><button data-act="label">标注地点</button><button data-act="transfer">新建再分类组</button><button data-act="recycle">移入回收站</button></div>
+<div id="scroll"><div id="cards"></div><div id="empty" hidden></div></div>
+<div id="foot"><span id="stats"></span><span id="notice" aria-live="polite"></span><span id="pager" hidden><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></span></div></section></main>
+<div id="folderMenu" class="popup" role="menu" hidden><button id="mergeDestination" role="menuitem">合并到其他车型…</button></div>
+<dialog id="modal"><form method="dialog"><h2 id="modalTitle"></h2><div id="body"></div><div class="dialogActions"><button value="cancel" id="dismiss">取消</button><button value="ok" class="primary" id="accept">确定</button></div></form></dialog>
+<dialog id="preview"><button id="closePreview" aria-label="关闭预览">×</button><div id="zoomArea"><img id="big" alt=""></div><div><b id="caption"></b><span><button id="zoomOut" title="缩小">−</button><button id="zoomFit" title="适应窗口">适应</button><button id="zoomIn" title="放大">＋</button></span><button id="openFile">在系统中打开</button></div></dialog>
+<script type="module" src="gallery.js"></script></body></html>

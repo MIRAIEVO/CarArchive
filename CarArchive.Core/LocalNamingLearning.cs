@@ -11,6 +11,12 @@ public sealed class NamingLearningSample
     public string FinalName { get; set; } = "";
     public string AppliedRule { get; set; } = "";
     public DateTimeOffset ConfirmedAt { get; set; } = DateTimeOffset.Now;
+    internal NamingLearningSample Snapshot()
+    {
+        var copy=(NamingLearningSample)MemberwiseClone();
+        copy.Identity=Identity.Clone();
+        return copy;
+    }
 }
 public sealed class LocalNamingRule
 {
@@ -28,6 +34,12 @@ public sealed class LocalNamingRule
     public bool ManuallyEdited { get; set; }
     public string Conflict { get; set; } = "";
     public List<string> SampleIds { get; set; } = [];
+    internal LocalNamingRule Snapshot()
+    {
+        var copy=(LocalNamingRule)MemberwiseClone();
+        copy.SampleIds=[..SampleIds];
+        return copy;
+    }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public string Description => $"{(Approved ? "已批准" : "待确认")} · {(Enabled ? "启用" : "停用")} · {Brand} / {(Kind=="Exact"?"精确车型":Family.Length>0?Family:"品牌")} · {Kind}: {From} → {To}"+(Conflict.Length>0?" · "+Conflict:"");
 }
@@ -85,24 +97,25 @@ public static class LocalNamingLearning
     // Explicitly edited rules remain user decisions, not new automatically inferred evidence.
     public static void Reconcile(WorkspaceState state)
     {
-        var edits=state.NamingSamples.Select(s=>(Sample:s,Edit:Extract(s))).Where(x=>x.Edit is not null).ToList();
+        var samples=state.NamingSamples.ToLookup(sample=>sample.Identity.NamingKey);
+        var edits=state.NamingSamples.Select(sample=>(Sample:sample,Edit:Extract(sample))).Where(item=>item.Edit is not null)
+            .ToLookup(item=>(item.Edit!.Value.Kind,item.Edit.Value.From,item.Edit.Value.To,NamingText.PolicyBrand(item.Sample.Identity.Brand)),item=>item.Sample);
         foreach(var rule in state.LocalNamingRules)
         {
             rule.Conflict="";
             try { ValidateRule(rule); } catch(ArgumentException error) { rule.Conflict=error.Message;continue; }
             if(rule.Kind=="Exact")
             {
-                var sample=state.NamingSamples.FirstOrDefault(s=>s.Identity.NamingKey==rule.IdentityKey);
+                var sample=samples[rule.IdentityKey].FirstOrDefault();
                 if(sample is null) { if(rule.SourceBacked) rule.Conflict="来源确认记录已不存在";continue; }
                 rule.Conflict=ValidateExact(sample.Identity,rule.To);
                 if(rule.SourceBacked && !rule.ManuallyEdited) rule.SampleIds=[sample.Id];
                 continue;
             }
             if(!rule.SourceBacked || rule.ManuallyEdited) continue;
-            var support=edits.Where(x=>x.Edit!.Value.Kind==rule.Kind && x.Edit.Value.From==rule.From && x.Edit.Value.To==rule.To
-                && NamingText.PolicyBrand(x.Sample.Identity.Brand)==NamingText.PolicyBrand(rule.Brand)
-                && (rule.Family.Length==0 || NamingText.Key(Family(x.Sample.Identity))==NamingText.Key(rule.Family)))
-                .Select(x=>x.Sample).ToList();
+            var family=NamingText.Key(rule.Family);
+            var support=edits[(rule.Kind,rule.From,rule.To,NamingText.PolicyBrand(rule.Brand))]
+                .Where(sample=>rule.Family.Length==0 || NamingText.Key(Family(sample.Identity))==family).ToList();
             rule.SampleIds=support.Select(s=>s.Id).Distinct().ToList();
             var sufficient=rule.Family.Length>0
                 ?support.Select(s=>NamingText.ModelKey(NamingText.FullModel(s.Identity))).Distinct().Count()>=2

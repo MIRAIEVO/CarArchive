@@ -9,13 +9,13 @@ public sealed partial class MainViewModel
     private PhotoLifecycleService? photoLifecycle;
     private PhotoLifecycleService PhotoLifecycle=>photoLifecycle ??= new(Database,Path.Combine(DataDirectory,"managedphotos"),new WindowsPhotoRecycler());
     public IReadOnlyList<PhotoFileOperation> PhotoOperations=>Database.PhotoOperations();
-    public Task<PhotoGroup> DuplicateAsync(PhotoGroup source,CancellationToken ct=default)=>DuplicatePhotosAsync(source,source.Photos.ToList(),ct);
-    public async Task<PhotoGroup> DuplicatePhotosAsync(PhotoGroup source,IReadOnlyList<Photo> photos,CancellationToken ct=default)
+    public Task<PhotoGroup> DuplicateAsync(PhotoGroup source,CancellationToken ct=default,bool select=true)=>DuplicatePhotosAsync(source,source.Photos.ToList(),ct,select);
+    public async Task<PhotoGroup> DuplicatePhotosAsync(PhotoGroup source,IReadOnlyList<Photo> photos,CancellationToken ct=default,bool select=true)
     {
         if(source.Archived || source.FilesPending || (source.IsWorking && source.TaskKind!="联网识别")) throw new InvalidOperationException("本组当前不可复制。");
         if(photos.Count==0 || photos.Any(p=>!source.Photos.Contains(p))) throw new InvalidOperationException("请选择本组中的照片。");
         var copy=new PhotoGroup { Photos=new(photos.Select(p=>p.CopyReference(true))),UserTouched=true,State="复制组",Strength=State.Settings.DefaultStrength };copy.FilesPending=true;copy.State="正在准备独立照片副本";MarkTouched(source);
-        Groups.Insert(Groups.IndexOf(source)+1,copy);Selected=copy;Save();StructureUpdated?.Invoke();PhotoFileOperation? operation=null;var applied=false;
+        Groups.Insert(Groups.IndexOf(source)+1,copy);if(select)Selected=copy;Save();StructureUpdated?.Invoke();PhotoFileOperation? operation=null;var applied=false;
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,shutdown.Token);
         await Tasks.RunManyAsync(source.IsWorking?new[]{copy}:new[]{source,copy},"复制独立分组",true,async token=>
         {
@@ -148,7 +148,7 @@ public sealed partial class MainViewModel
                     await Task.Run(async()=>{Directory.CreateDirectory(Path.GetDirectoryName(backup)!);File.Copy(entry.Source,backup,false);if(await ArchiveService.HashAsync(backup,token)!=entry.Hash)throw new IOException("回收前备份校验失败，未删除源照片。");},token);
                     record.Backups[entry.Source]=backup;record.Hashes[entry.Source]=entry.Hash;
                 }
-                History.Add(record);SaveHistory();
+                History.Add(record);SaveHistory();await FlushWritesAsync();
                 await ExecuteRecycleWithHistoryAsync(group,operation,token);
     }
     private async Task ExecuteRecycleWithHistoryAsync(PhotoGroup group,PhotoFileOperation operation,CancellationToken ct)
@@ -162,14 +162,16 @@ public sealed partial class MainViewModel
     private async Task ExecuteRecycleAsync(PhotoGroup group,PhotoFileOperation operation,CancellationToken ct)
     {
         // The coordinator owns the file-operation slot. Marshal only model changes back to the UI context.
-        try { await PhotoLifecycle.RecycleAsync(operation,async entry=>
+        var context=SynchronizationContext.Current;
+        var progress=ProgressFor(group);
+        try { await Task.Run(()=>PhotoLifecycle.RecycleAsync(operation,entry=>OnUiAsync(context,async()=>
         {
             foreach(var photo in group.Photos.Where(p=>entry.PhotoIds.Contains(p.Id)).ToList()) group.Photos.Remove(photo);
             if(!group.Photos.Any(p=>p.Id==group.RepresentativeId)) group.RepresentativeId=group.Photos.FirstOrDefault()?.Id ?? "";
             if(!group.Photos.Any(p=>p.Id==group.LastViewedId)) group.LastViewedId=group.RepresentativeId;
             group.Suggestion=null;if(group.Verification is not null) group.VerificationHistory.Add(group.Verification);group.Verification=null;
-            SaveGroup(group);await FlushWritesAsync();
-        },ProgressFor(group),ct); }
+            SaveGroup(group);await FlushWritesAsync();return true;
+        }),progress,ct),ct); }
         finally
         {
             group.FilesPending=PhotoLifecycleService.Unfinished(operation);
