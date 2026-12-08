@@ -189,6 +189,7 @@ public sealed partial class MainPage
         var brand = TargetBrandEdit.Text.Trim();
         var name = FolderEdit.Text.Trim();
         OpenBrandButton.IsEnabled=BrandDirectoryPath() is not null;
+        OpenModelButton.IsEnabled=ModelDirectoryPath() is not null;
         var text = "";
         try
         {
@@ -217,15 +218,34 @@ public sealed partial class MainPage
         }
         catch(ArgumentException){return null;}
     }
-    private async void OpenBrand_Click(object sender,RoutedEventArgs e)
+    private string? ModelDirectoryPath()
     {
-        var directory=BrandDirectoryPath();
-        if(directory is null){VM.Status="品牌目录不存在，请检查归档根目录与品牌。";return;}
+        if (displayed is { Archived: true } group &&
+            group.Photos.FirstOrDefault(photo => !photo.Excluded && Path.IsPathFullyQualified(photo.Path)) is { } archivedPhoto)
+            return Path.GetDirectoryName(archivedPhoto.Path);
+
+        var brand = BrandDirectoryPath();
+        if (brand is null) return null;
+        try { return Path.Combine(brand,NamingService.SafeSegment(FolderEdit.Text)); }
+        catch (ArgumentException) { return null; }
+    }
+    private async void OpenBrand_Click(object sender,RoutedEventArgs e) =>
+        await OpenArchiveFolderAsync(BrandDirectoryPath(),"品牌目录");
+
+    private async void OpenModel_Click(object sender,RoutedEventArgs e) =>
+        await OpenArchiveFolderAsync(ModelDirectoryPath(),"车型目录");
+
+    private async Task OpenArchiveFolderAsync(string? directory,string label)
+    {
         try
         {
-            if(!await Task.Run(()=>Directory.Exists(directory))){VM.Status="品牌目录不存在，请检查归档根目录与品牌。";return;}
-            if(!await Windows.System.Launcher.LaunchFolderPathAsync(directory))VM.Status="无法打开品牌目录。";
+            if (directory is null || !await Task.Run(() => Directory.Exists(directory)))
+            {
+                VM.Status=$"{label}不存在";
+                return;
+            }
+            if (!await Windows.System.Launcher.LaunchFolderPathAsync(directory)) VM.Status=$"无法打开{label}";
         }
-        catch(Exception error){VM.Status=error.Message;}
+        catch (Exception error) { VM.Status=error.Message; }
     }
 }

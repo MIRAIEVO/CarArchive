@@ -46,11 +46,12 @@ public sealed partial class MainViewModel
                 foreach(var job in Database.JobsForGroup(id).Where(j=>j.Status=="Undone"))
                 {job.Status="RedoDiscarded";Database.SaveJob(job);}
         });
-        History.RemoveAll(r=>r.Undone && r.Before.Keys.Union(r.After.Keys).Any(changed.Contains));
-        var record=new EditRecord { Before=before.Where(x=>changed.Contains(x.Key)).ToDictionary(),After=after.Where(x=>changed.Contains(x.Key)).ToDictionary(),Positions=Groups.Select((g,i)=>(g.Id,i)).ToDictionary(x=>x.Id,x=>x.i) };
+        DiscardEditRecords(History.Where(r=>r.Undone && r.Phase=="Ready" && r.Before.Keys.Union(r.After.Keys).Any(changed.Contains)).ToArray());
+        var record=new EditRecord { Before=before.Where(x=>changed.Contains(x.Key)).ToDictionary(),After=after.Where(x=>changed.Contains(x.Key)).ToDictionary(),Positions=Groups.Select((g,i)=>(g.Id,i)).Where(x=>changed.Contains(x.Id)).ToDictionary(x=>x.Id,x=>x.i) };
         var previous=History.LastOrDefault();
         if(coalesce && previous is {Undone:false,Kind:"Fields"} && record.Sequence-previous.Sequence<TimeSpan.FromSeconds(2).Ticks && previous.After.Keys.Order().SequenceEqual(record.After.Keys.Order())) {previous.After=record.After;previous.Sequence=record.Sequence;}
         else {record.Kind=coalesce?"Fields":"Edit";History.Add(record);}SaveHistory();
+        ScheduleHistoryRetention(changed.ToArray());
     }
     public string? EditRecordId(string groupId,bool redo)=>FindEdit(groupId,redo)?.Id;
     public async Task RestoreEditAsync(string? groupId,bool redo,CancellationToken ct=default,string? recordId=null)
@@ -145,7 +146,7 @@ public sealed partial class MainViewModel
             Groups.Insert(Math.Min(record.Positions.GetValueOrDefault(g.Id,Groups.Count),Groups.Count),g);
         }
         if(Selected is null || !Groups.Contains(Selected))Selected=Groups.FirstOrDefault(g=>g.Id==groupId)??restored.FirstOrDefault()??Groups.FirstOrDefault();
-        Save();await FlushWritesAsync();record.Undone=!redo;record.Phase="Ready";record.Sequence=DateTime.UtcNow.Ticks;SaveHistory();await FlushWritesAsync();StructureUpdated?.Invoke();
+        Save();await FlushWritesAsync();record.Undone=!redo;record.Phase="Ready";record.Sequence=DateTime.UtcNow.Ticks;SaveHistory();await FlushWritesAsync();ScheduleHistoryRetention(ids.ToArray());StructureUpdated?.Invoke();
     }
     public async Task RecoverEditHistoryAsync()
     {
@@ -165,20 +166,112 @@ public sealed partial class MainViewModel
             if(purgeUndo){History.Clear();SaveHistory();State.Assets.Clear();}Save();Images.ClearCompletedRequests();
         } catch(Exception error) {Status="缓存清理未完成："+error.Message;}
     }
-    private void PurgeArchivedHistory(IEnumerable<PhotoGroup> removed)
+    private const int HistoryLimit=10;
+    private readonly HashSet<string> retentionGroups=[];
+    private Task historyRetention=Task.CompletedTask;
+    public void ScheduleHistoryRetention(params string[] ids)
     {
-        var ids=removed.Where(g=>g.Archived).Select(g=>g.Id).ToHashSet();
-        foreach(var record in History.Where(r=>r.Before.Keys.Union(r.After.Keys).Any(ids.Contains)).ToList())
+        retentionGroups.UnionWith(ids);
+        if (historyRetention.IsCompleted) historyRetention=MaintainHistoryAsync();
+    }
+    private async Task MaintainHistoryAsync()
+    {
+        try
         {
-            foreach(var file in record.Backups.Values) if(File.Exists(file)) File.Delete(file);
-            History.Remove(record);
+            while (retentionGroups.Count>0 && !shutdown.IsCancellationRequested)
+            {
+                // Coalesce successive keystrokes and file-task completions.
+                await Task.Delay(500,shutdown.Token);
+                var ids=retentionGroups.ToArray();
+                retentionGroups.Clear();
+                var (jobs,operations)=await Task.Run(() => (Database.Jobs(),Database.PhotoOperations()),shutdown.Token);
+                var editsToRemove=new HashSet<EditRecord>();
+                var jobsToRemove=new HashSet<string>();
+                var photosToRemove=new HashSet<string>();
+                var edits=History.ToLookup(record => record.Id);
+                var recordsByGroup=History.SelectMany(record => record.Before.Keys.Union(record.After.Keys)
+                    .Select(id => (GroupId:id,Record:record))).ToLookup(item => item.GroupId,item => item.Record);
+                var jobsByGroup=jobs.ToLookup(job=>job.GroupId);
+                var photosByGroup=operations.ToLookup(operation=>operation.GroupId);
+                foreach (var id in ids)
+                {
+                    if (Groups.FirstOrDefault(group=>group.Id==id) is not { IsWorking:false }) continue;
+                    var records=recordsByGroup[id].ToArray();
+                    var groupJobs=jobsByGroup[id];
+                    var groupPhotos=photosByGroup[id];
+                    if (records.Any(edit=>edit.Phase!="Ready") || groupJobs.Any(job=>job.Status is "Pending" or "Interrupted") ||
+                        groupPhotos.Any(PhotoLifecycleService.Unfinished)) continue;
+                    var linkedPhotoRecords=records.Select(edit=>edit.PhotoOperationId).ToHashSet();
+                    var timeline=records.Select(edit => (edit.Sequence,Kind:0,edit.Id))
+                        .Concat(groupJobs.Select(job => (job.CreatedAt.UtcTicks,Kind:1,job.Id)))
+                        .Concat(groupPhotos.Where(op=>!linkedPhotoRecords.Contains(op.Id)).Select(op => (op.CreatedAt.UtcTicks,Kind:2,op.Id)));
+                    foreach (var entry in timeline.OrderByDescending(entry=>entry.Item1).Skip(HistoryLimit))
+                    {
+                        switch (entry.Kind)
+                        {
+                            case 0:
+                                var edit=edits[entry.Id].Single();
+                                editsToRemove.Add(edit);
+                                if (edit.PhotoOperationId.Length>0) photosToRemove.Add(edit.PhotoOperationId);
+                                break;
+                            case 1:jobsToRemove.Add(entry.Id);break;
+                            case 2:photosToRemove.Add(entry.Id);break;
+                        }
+                    }
+                }
+                if (editsToRemove.Count>0) {DiscardEditRecords(editsToRemove);SaveHistory();}
+                if (jobsToRemove.Count>0 || photosToRemove.Count>0)
+                    Enqueue(()=>Database.DeleteCompletedOperations(jobsToRemove,photosToRemove));
+            }
         }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
+        catch (Exception error) { CrashJournal.Fault("History.Retention",error); }
+    }
+    public IReadOnlyList<EditRecord> GroupEdits(string id) => History
+        .Where(record=>record.Before.ContainsKey(id) || record.After.ContainsKey(id))
+        .OrderByDescending(record=>record.Sequence).Take(HistoryLimit).ToArray();
+    public Task<List<PhotoFileOperation>> ReadPhotoOperationsAsync(string id) =>
+        Task.Run(() => Database.PhotoOperations().Where(operation=>operation.GroupId==id).OrderByDescending(operation=>operation.CreatedAt).ToList());
+    private void DiscardEditRecords(IReadOnlyCollection<EditRecord> discarded)
+    {
+        if (discarded.Count==0) return;
+        foreach (var record in discarded) History.Remove(record);
+        var retained=History.SelectMany(record=>record.Backups.Values).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var backups=discarded.SelectMany(record=>record.Backups.Values).Where(path=>!retained.Contains(path)).ToArray();
+        if (backups.Length==0) return;
+        var root=Path.Combine(DataDirectory,"undo");
+        Enqueue(()=>
+        {
+            foreach (var path in backups)
+            {
+                try
+                {
+                    var file=Path.GetFullPath(path);
+                    if (!file.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) ||
+                        !File.Exists(file)) continue;
+                    for (var dir=Path.GetDirectoryName(file);dir is not null && dir.Length>=root.Length;dir=Path.GetDirectoryName(dir))
+                        if (File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint))
+                            throw new IOException("撤回备份目录是链接。");
+                    File.Delete(file);
+                }
+                catch (Exception error) { CrashJournal.Fault("History.BackupCleanup",error); }
+            }
+        });
+    }
+    private void PurgeGroupHistory(IEnumerable<PhotoGroup> removed)
+    {
+        var removedGroups=removed.ToArray();
+        var ids=removedGroups.Select(g=>g.Id).ToHashSet();
+        DiscardEditRecords(History.Where(r=>r.Before.Keys.Union(r.After.Keys).Any(ids.Contains)).ToArray());
+        Enqueue(() => Database.DeleteCompletedOperations(
+            Database.Jobs().Where(job=>ids.Contains(job.GroupId)).Select(job=>job.Id).ToArray(),
+            Database.PhotoOperations().Where(op=>ids.Contains(op.GroupId)).Select(op=>op.Id).ToArray()));
         var retained=Groups.SelectMany(g=>g.Photos).Select(p=>p.ThumbnailPath).Concat(Groups.SelectMany(g=>g.Photos).Select(p=>p.PreviewPath)).Concat(Groups.SelectMany(g=>g.Photos).Select(p=>p.AnalysisPath)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var cacheRoot=Path.GetFullPath(Path.Combine(DataDirectory,"cache"))+Path.DirectorySeparatorChar;
-        foreach(var photo in removed.Where(g=>g.Archived).SelectMany(g=>g.Photos)) foreach(var path in new[]{photo.ThumbnailPath,photo.PreviewPath,photo.AnalysisPath})
+        foreach(var photo in removedGroups.Where(g=>g.Archived).SelectMany(g=>g.Photos)) foreach(var path in new[]{photo.ThumbnailPath,photo.PreviewPath,photo.AnalysisPath})
             if(path.StartsWith(cacheRoot,StringComparison.OrdinalIgnoreCase)&&!retained.Contains(path)&&File.Exists(path)) File.Delete(path);
         foreach(var id in ids) { var clipboard=Path.Combine(DataDirectory,"clipboard",id);if(Directory.Exists(clipboard)) Directory.Delete(clipboard,true); }
         SaveHistory();Images.ClearCompletedRequests();
-        if(Groups.Count==0) _=ClearEmptyWorkspaceCachesAsync(ids.Count>0);
+        if(Groups.Count==0) _=ClearEmptyWorkspaceCachesAsync(removedGroups.Any(group=>group.Archived));
     }
 }

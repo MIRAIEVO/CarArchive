@@ -9,6 +9,35 @@ public sealed partial class MainPage
 {
     private static readonly HttpClient releaseClient=new(){Timeout=TimeSpan.FromSeconds(35)};
 
+    private async Task CheckStartupUpdateAsync()
+    {
+#if DEBUG
+        if(Environment.GetCommandLineArgs().Any(arg=>arg.StartsWith("--verify",StringComparison.Ordinal)))return;
+#endif
+        Version? latest;
+        try
+        {
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var installed=typeof(MainPage).Assembly.GetName().Version!;
+            latest=await new ReleaseUpdateService(releaseClient).CheckLatestVersionAsync(installed,timeout.Token);
+        }
+        catch(Exception error) when(error is HttpRequestException or OperationCanceledException or
+            InvalidDataException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return;
+        }
+        if(latest is null)return;
+        while(!categoryClosed && ModalOpen())await Task.Delay(250);
+        if(categoryClosed || XamlRoot is null)return;
+        try
+        {
+            var result=await DialogAsync("发现新版本",Paragraph($"CarArchive {latest} 已发布。"),"前往更新",null,"稍后");
+            if(result==ContentDialogResult.Primary)
+                await Windows.System.Launcher.LaunchUriAsync(ReleaseUpdateService.LatestReleasePage);
+        }
+        catch(Exception error){CrashJournal.Fault("Update.StartupPrompt",error);}
+    }
+
     private FrameworkElement BuildUpdateSettings(CancellationToken settingsToken)
     {
         var version=typeof(MainPage).Assembly.GetName().Version!;

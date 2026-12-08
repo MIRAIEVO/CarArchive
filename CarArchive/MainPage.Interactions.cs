@@ -188,7 +188,8 @@ public sealed partial class MainPage
     private void UpdateMergeSelection()
     {
         var groups=GroupList.SelectedItems.OfType<PhotoGroup>().ToArray();
-        if(groups.Length<2 || groups.Any(group=>!group.Editable)) {MergeSelectionButton.Visibility=Visibility.Collapsed;return;}
+        if(!CanMergeGroups(groups)) {MergeSelectionButton.Visibility=Visibility.Collapsed;return;}
+        ToolTipService.SetToolTip(MergeSelectionButton,ArchiveMergePair(groups) is null ? "合并待归档分组" : "将待归档分组移入已归档分组的目录");
         var last=lastMergeSelection is not null && groups.Contains(lastMergeSelection)?lastMergeSelection:groups.Last();
         double rowY,rowHeight;
         if(GroupList.ContainerFromItem(last) is ListViewItem item && item.ActualHeight>0)
@@ -211,9 +212,18 @@ public sealed partial class MainPage
         return VM.Groups.Where(selected.Contains).ToArray();
     }
     private static bool CanDuplicateGroup(PhotoGroup group)=>group.Editable || group is {Archived:false,FilesPending:false,IsWorking:true,TaskKind:"联网识别"};
+    private static (PhotoGroup Pending,PhotoGroup Archived)? ArchiveMergePair(IReadOnlyList<PhotoGroup> groups)
+    {
+        if(groups.Count!=2)return null;
+        var pending=groups.FirstOrDefault(group=>group.Editable);
+        var archived=groups.FirstOrDefault(group=>group is {Archived:true,IsWorking:false,FilesPending:false});
+        return pending is null || archived is null ? null : (pending,archived);
+    }
+    private static bool CanMergeGroups(IReadOnlyList<PhotoGroup> groups)=>
+        groups.Count>=2 && (groups.All(group=>group.Editable) || ArchiveMergePair(groups) is not null);
     private void UpdateGroupContextAvailability(PhotoGroup[] selected)
     {
-        MergeGroupsMenu.IsEnabled=selected.Length>=2 && selected.All(g=>g.Editable);
+        MergeGroupsMenu.IsEnabled=CanMergeGroups(selected);
         DuplicateGroupMenu.IsEnabled=selected.Length>0 && selected.All(CanDuplicateGroup);
         DeleteGroupsMenu.IsEnabled=!VM.Busy && selected.Length>0 && selected.All(g=>!g.IsWorking);
         DeleteArchivedMenu.IsEnabled=!VM.Busy && selected.Any(g=>g.Archived) && selected.Where(g=>g.Archived).All(g=>!g.IsWorking);
@@ -240,7 +250,7 @@ public sealed partial class MainPage
             var group=RequireGroup();var selected=PhotoList.SelectedItems.OfType<Photo>().ToArray();
             await DismissContextAsync();GroupPhotoEditor.Validate(group,selected);
             if(!await ConfirmAsync("removePhotos","从本组移除照片",new TextBlock { Text=$"仅移除本组中选中的 {selected.Length} 张照片引用，源照片和其他分组保持不变。",TextWrapping=TextWrapping.Wrap },"移除")) return;
-            LocalAction(()=>VM.RemovePhotos(group,selected));
+            LocalAction(()=>VM.RemovePhotos(group,selected),record:selected.Length<group.Photos.Count);
         } catch(Exception error) { VM.Status=error.Message; }
     }
     private async void CrashLogs_Click(object sender,RoutedEventArgs e)

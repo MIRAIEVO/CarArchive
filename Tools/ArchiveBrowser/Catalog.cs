@@ -126,7 +126,10 @@ ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,date=exc
             if(!a.TryGetProperty(prop,out var v)||v.GetString() is not {Length:>0} value)return;
             clauses.Add(sql);c.Parameters.AddWithValue("$"+prop,value);
         }
-        Filter("brand","brand=$brand");Filter("model","model=$model");Filter("kind","(kind=$kind OR ext=$kind)");
+        Filter("brand","brand=$brand");Filter("model","model=$model");
+        Filter("brandText","instr(lower(brand),lower($brandText))>0");
+        Filter("modelText","instr(lower(model),lower($modelText))>0");
+        Filter("kind","(kind=$kind OR ext=$kind)");
         Filter("after","date >= $after");Filter("before","date <= $before");Filter("place","(($place='未知' AND manual='' AND place='') OR instr(lower(COALESCE(NULLIF(manual,''),place)),lower($place))>0)");
         Filter("search","instr(lower(brand||' '||model||' '||name),lower($search))>0");
         var where=clauses.Count==0?"":" WHERE "+string.Join(" AND ",clauses);

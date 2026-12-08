@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Diagnostics;
 using System.Reflection;
-[assembly:AssemblyVersion("2.0.0.0")]
+[assembly:AssemblyVersion("2.0.1.0")]
 class BrowserLauncher {
     [STAThread] static int Main(){
         string dir=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Program");

@@ -1,4 +1,5 @@
-﻿using CarArchive.Core;
+﻿using System.Runtime.InteropServices;
+using CarArchive.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -61,11 +62,24 @@ public sealed partial class MainPage
     private void CloseAllSuggestions() { CloseFolderSuggestions();CloseBrandSuggestions();pendingSuggestionOpen=null;pendingSuggestionOwner=null;suggestionRequestVersion++; }
     private void CloseSuggestionSurface(AutoSuggestBox box)
     {
-        box.IsSuggestionListOpen=false;box.ItemsSource=null;
         // Only the active surface owns the flyout. A close from the other input must not dismiss it.
         if(ReferenceEquals(pendingSuggestionOwner,box)) { pendingSuggestionOpen=null;pendingSuggestionOwner=null;suggestionRequestVersion++; }
         if(!ReferenceEquals(suggestionOwner,box)) return;
-        pendingSuggestionOpen=null;pendingSuggestionOwner=null;suggestionRequestVersion++;suggestionOwner=null;suggestionResults=[];suggestionClosing=true;suggestionsFlyout.Hide();
+        pendingSuggestionOpen=null;pendingSuggestionOwner=null;suggestionRequestVersion++;suggestionOwner=null;suggestionResults=[];suggestionClosing=true;HideSuggestionFlyout();
+    }
+    private void HideSuggestionFlyout()
+    {
+        try { suggestionsFlyout.Hide(); }
+        catch (COMException error) when (error.HResult==unchecked((int)0x80070490))
+        { ResetSuggestionAfterInteropFailure("Suggestions.Hide",error); }
+    }
+    private void ResetSuggestionAfterInteropFailure(string phase,COMException error)
+    {
+        CrashJournal.Fault(phase,error,displayed?.Id);
+        suggestionClosing=false;suggestionRequestVersion++;
+        suggestionOwner=null;suggestionResults=[];
+        pendingSuggestionOpen=null;pendingSuggestionOwner=null;
+        folderSuggestionsActive=false;brandSuggestionsActive=false;
     }
     private void MoveSuggestionSelection(int direction)
     {
@@ -78,28 +92,43 @@ public sealed partial class MainPage
     { if(!SuggestionOpen(box) || !suggestionResults.Contains(item)) return;if(ReferenceEquals(box,FolderEdit)) ChooseCategory(item);else ChooseBrand(item); }
     private void PresentSuggestions(AutoSuggestBox box,IReadOnlyList<CategorySuggestion> matches)
     {
-        box.IsSuggestionListOpen=false;box.ItemsSource=null;
         if(matches.Count==0 || string.IsNullOrWhiteSpace(box.Text)) { CloseSuggestionSurface(box);return; }
-        if(VisualChild<TextBox>(box) is not { } input || XamlRoot is null) return;
+        if(!box.IsLoaded || VisualChild<TextBox>(box) is not { IsLoaded: true } input || XamlRoot is not { } root || input.XamlRoot!=root) return;
         var group=displayed?.Id;var version=++suggestionRequestVersion;
-        var bounds=input.TransformToVisual(this).TransformBounds(new Rect(0,0,input.ActualWidth,input.ActualHeight));
+        Rect bounds;
+        try { bounds=input.TransformToVisual(this).TransformBounds(new Rect(0,0,input.ActualWidth,input.ActualHeight)); }
+        catch (COMException error) when (error.HResult==unchecked((int)0x80070490))
+        { CrashJournal.Fault("Suggestions.Bounds",error,group);return; }
         var available=XamlRoot.Size.Width;var desired=Math.Min(420,Math.Max(input.ActualWidth,260));
         var placement=bounds.Left>=250?FlyoutPlacementMode.LeftEdgeAlignedTop:available-bounds.Right>=250?FlyoutPlacementMode.RightEdgeAlignedTop:FlyoutPlacementMode.BottomEdgeAlignedLeft;
         var width=placement==FlyoutPlacementMode.LeftEdgeAlignedTop?Math.Min(desired,bounds.Left-12):placement==FlyoutPlacementMode.RightEdgeAlignedTop?Math.Min(desired,available-bounds.Right-12):Math.Min(desired,available-24);
         var height=Math.Min(200,Math.Max(40,XamlRoot.Size.Height-bounds.Top-28));
         if(placement==FlyoutPlacementMode.BottomEdgeAlignedLeft) height=Math.Min(200,Math.Max(40,XamlRoot.Size.Height-bounds.Bottom-28));
         var keep=!suggestionClosing && ReferenceEquals(suggestionOwner,box) && suggestionPlacement==placement;
-        if(keep) { UpdateSuggestionItems(box,matches,width,height);return; }
+        if(keep)
+        {
+            try { UpdateSuggestionItems(box,matches,width,height); }
+            catch (COMException error) when (error.HResult==unchecked((int)0x80070490))
+            { ResetSuggestionAfterInteropFailure("Suggestions.Refresh",error);HideSuggestionFlyout(); }
+            return;
+        }
         void Show()
         {
-            if(version!=suggestionRequestVersion || categoryClosed || group!=displayed?.Id || displayed?.Editable!=true || !InputFocused(box)) return;
+            if(version!=suggestionRequestVersion || categoryClosed || group!=displayed?.Id || displayed?.Editable!=true ||
+               !input.IsLoaded || input.XamlRoot!=root || !InputFocused(box)) return;
+            try
+            {
+            CrashJournal.Trace("Suggestions.Open",group,matches.Count);
             suggestionOwner=box;suggestionPlacement=placement;UpdateSuggestionItems(box,matches,width,height);
             suggestionsFlyout.OverlayInputPassThroughElement=this;
             // Native placement, clipping and transitions honor the current theme and system animation setting.
             suggestionsFlyout.ShowAt(input,new FlyoutShowOptions { Placement=placement,ShowMode=FlyoutShowMode.Transient });suggestionOpenCount++;
+            }
+            catch (COMException error) when (error.HResult==unchecked((int)0x80070490))
+            { ResetSuggestionAfterInteropFailure("Suggestions.Open",error); }
         }
         if(suggestionClosing) { pendingSuggestionOpen=Show;pendingSuggestionOwner=box;return; }
-        if(suggestionOwner is not null) { pendingSuggestionOpen=Show;pendingSuggestionOwner=box;suggestionClosing=true;suggestionsFlyout.Hide();return; }
+        if(suggestionOwner is not null) { pendingSuggestionOpen=Show;pendingSuggestionOwner=box;suggestionClosing=true;HideSuggestionFlyout();return; }
         Show();
     }
     private void UpdateSuggestionItems(AutoSuggestBox box,IReadOnlyList<CategorySuggestion> matches,double width,double height)

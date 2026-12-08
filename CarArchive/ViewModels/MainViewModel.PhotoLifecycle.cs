@@ -156,7 +156,9 @@ public sealed partial class MainViewModel
         try {await ExecuteRecycleAsync(group,operation,ct);}
         finally {
             await FlushWritesAsync();var record=History.LastOrDefault(r=>r.PhotoOperationId==operation.Id);
-            if(record is not null) {record.After=Groups.Contains(group)?new(){[group.Id]=JsonSerializer.Serialize(group,StateStore.Json)}:[];record.Phase=operation.Status=="Completed"?"Ready":"Recycling";record.Sequence=DateTime.UtcNow.Ticks;SaveHistory();}
+            if (operation.Status=="Completed" && !Groups.Contains(group)) PurgeGroupHistory([group]);
+            else if(record is not null) {record.After=Groups.Contains(group)?new(){[group.Id]=JsonSerializer.Serialize(group,StateStore.Json)}:[];record.Phase=operation.Status=="Completed"?"Ready":"Recycling";record.Sequence=DateTime.UtcNow.Ticks;SaveHistory();}
+            ScheduleHistoryRetention(group.Id);
         }
     }
     private async Task ExecuteRecycleAsync(PhotoGroup group,PhotoFileOperation operation,CancellationToken ct)

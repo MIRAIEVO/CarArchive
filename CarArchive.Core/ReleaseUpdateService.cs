@@ -8,22 +8,16 @@ public sealed record ReleaseUpdate(Version Version,string FileName,Uri DownloadU
 public sealed class ReleaseUpdateService(HttpClient client)
 {
     private const string ReleaseApi="https://api.github.com/repos/MIRAIEVO/CarArchive/releases/latest";
+    public static Uri LatestReleasePage { get; }=new("https://github.com/MIRAIEVO/CarArchive/releases/latest");
     private const string Downloads="https://github.com/MIRAIEVO/CarArchive/releases/download/";
 
     public async Task<ReleaseUpdate?> CheckAsync(Version installed,CancellationToken ct)
     {
-        using var request=new HttpRequestMessage(HttpMethod.Get,ReleaseApi);
-        request.Headers.UserAgent.ParseAdd("CarArchive/"+installed.ToString());
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var response=await client.SendAsync(request,ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        using var data=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        using var data=await ReadLatestReleaseAsync(installed,ct).ConfigureAwait(false);
         var release=data.RootElement;
-        var tag=release.GetProperty("tag_name").GetString()??"";
+        if(NewerRelease(release,installed) is not { } update)return null;
+        var (version,tag)=update;
         var number=tag.TrimStart('v','V');
-        if(!Version.TryParse(number,out var version))throw new InvalidDataException("无法识别正式版的版本号。");
-        if(release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean() ||
-            Normalize(version)<=Normalize(installed))return null;
         var name=$"CarArchive-{number}-windows-x64.zip";
         var assets=release.GetProperty("assets").EnumerateArray().ToArray();
         var asset=assets.FirstOrDefault(value=>value.GetProperty("name").GetString()==name);
@@ -89,6 +83,31 @@ public sealed class ReleaseUpdateService(HttpClient client)
             }
         }
         finally {if(File.Exists(temporary))File.Delete(temporary);}
+    }
+
+    public async Task<Version?> CheckLatestVersionAsync(Version installed,CancellationToken ct)
+    {
+        using var data=await ReadLatestReleaseAsync(installed,ct).ConfigureAwait(false);
+        return NewerRelease(data.RootElement,installed)?.Version;
+    }
+
+    private async Task<JsonDocument> ReadLatestReleaseAsync(Version installed,CancellationToken ct)
+    {
+        using var request=new HttpRequestMessage(HttpMethod.Get,ReleaseApi);
+        request.Headers.UserAgent.ParseAdd("CarArchive/"+installed.ToString());
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var response=await client.SendAsync(request,ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+    }
+
+    private static (Version Version,string Tag)? NewerRelease(JsonElement release,Version installed)
+    {
+        if(release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean())return null;
+        var tag=release.GetProperty("tag_name").GetString()??"";
+        if(!Version.TryParse(tag.TrimStart('v','V'),out var version))
+            throw new InvalidDataException("无法识别正式版的版本号。");
+        return Normalize(version)>Normalize(installed)?(version,tag):null;
     }
 
     private static Version Normalize(Version value)=>new(value.Major,value.Minor,Math.Max(value.Build,0),Math.Max(value.Revision,0));

@@ -28,11 +28,11 @@
         <Frame x:Name="RootFrame" Grid.Row="1" />
         <Grid x:Name="GalleryHost" Grid.Row="1" Visibility="Collapsed" />
         <Button x:Name="ModeButton" Grid.Row="1" HorizontalAlignment="Left" VerticalAlignment="Top"
-                Margin="12,2,0,0" Width="96" Height="36" Padding="10,6" Background="Transparent" BorderThickness="0"
+                Margin="12,2,0,0" Width="96" Height="{StaticResource ToolbarControlHeight}" Padding="10,6" Background="Transparent" BorderThickness="0"
                 Click="ToggleGallery" ToolTipService.ToolTip="切换到浏览模式" AutomationProperties.Name="分类模式" AutomationProperties.AutomationId="WorkspaceSwitch">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <FontIcon x:Name="WorkspaceIcon" Glyph="&#xE8B7;" FontSize="15" />
-                <TextBlock x:Name="WorkspaceLabel" Text="分类模式" FontSize="12" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <FontIcon x:Name="WorkspaceIcon" Glyph="&#xE8B7;" FontSize="{StaticResource ToolbarIconSize}" />
+                <TextBlock x:Name="WorkspaceLabel" Text="分类模式" FontSize="{StaticResource ToolbarLabelSize}" VerticalAlignment="Center" />
             </StackPanel>
         </Button>
     </Grid>

@@ -89,7 +89,7 @@ public sealed partial class MainViewModel : Observable
         var firstIndex=targets.Min(Groups.IndexOf);
         var selectedWillBeRemoved=Selected is not null && targetIds.Contains(Selected.Id);
         foreach(var group in targets) Groups.Remove(group);
-        PurgeArchivedHistory(targets);
+        PurgeGroupHistory(targets);
         if(selectedWillBeRemoved)
             Selected=Groups.Skip(Math.Min(firstIndex,Groups.Count)).FirstOrDefault(g=>!g.Archived)
                 ?? Groups.FirstOrDefault(g=>!g.Archived)
@@ -184,7 +184,7 @@ public sealed partial class MainViewModel : Observable
                 GroupUpdated?.Invoke(group);
             },shutdown.Token);
         }
-        finally { group.PendingUploadPhotos=null;group.UploadingPhotoIds.Clear();CrashJournal.Trace("Task.End."+group.TaskState,group.Id); }
+        finally { group.PendingUploadPhotos=null;group.UploadingPhotoIds.Clear();CrashJournal.Trace("Task.End."+group.TaskState,group.Id);if(fileOperation)ScheduleHistoryRetention(group.Id); }
     }
     public AppSettings CaptureSettings()=>JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(State.Settings,StateStore.Json),StateStore.Json)!;
     public async Task RecognizeAsync(PhotoGroup group,bool deep,CancellationToken ct,AppSettings? capturedSettings=null)
@@ -326,7 +326,7 @@ public sealed partial class MainViewModel : Observable
         finally {learningQueue.Release();}
     }
     public async Task ArchiveAsync(PhotoGroup group,CancellationToken ct,string? capturedRoot=null,string? capturedBrand=null,string? capturedFolder=null,
-        Func<ArchiveDuplicate,CancellationToken,Task<ArchiveDuplicateChoice>>? decide=null,bool autoAdvance=true)
+        Func<ArchiveDuplicate,CancellationToken,Task<ArchiveDuplicateChoice>>? decide=null,bool autoAdvance=true,bool requireExistingDirectory=false)
     {
         if(group.Archived) throw new InvalidOperationException("本组已经归档。");
         if(group.FilesPending) throw new InvalidOperationException("本组照片操作尚未完成，请先恢复后再归档。");
@@ -356,7 +356,7 @@ public sealed partial class MainViewModel : Observable
                     var paths=items.Select(item=>item.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     var photos=group.Photos.Where(p=>paths.Contains(Path.GetFullPath(p.Path))).ToList();
                     await RecycleInFileSlotAsync(group,photos,token,items);return true;
-                })),ct);
+                }),requireExistingDirectory),ct);
             if(job.Entries.Count==0)return;
             CrashJournal.Trace("Archive.Move.Begin",group.Id,job.Entries.Count);
             await Task.Run(()=>Archive.ExecuteAsync(job,ct),ct);

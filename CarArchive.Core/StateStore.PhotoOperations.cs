@@ -25,6 +25,26 @@ public sealed partial class StateStore
             return result.OrderBy(o=>o.CreatedAt).ToList();
         }
     }
+    public void DeleteCompletedOperations(IReadOnlyCollection<string> jobIds,IReadOnlyCollection<string> photoOperationIds)
+    {
+        if (jobIds.Count==0 && photoOperationIds.Count==0) return;
+        lock (gate)
+        {
+            using var db=Open();
+            using var transaction=db.BeginTransaction();
+            using var command=db.CreateCommand();
+            command.Transaction=transaction;
+            var id=command.Parameters.Add("$id",Microsoft.Data.Sqlite.SqliteType.Text);
+            command.CommandText="DELETE FROM jobs WHERE id=$id AND json_extract(json,'$.Status') NOT IN ('Pending','Interrupted')";
+            foreach (var job in jobIds) { id.Value=job;command.ExecuteNonQuery(); }
+            if (photoOperationIds.Count>0)
+            {
+                command.CommandText="DELETE FROM photo_operations WHERE id=$id AND json_extract(json,'$.Status') NOT IN ('Pending','Interrupted','FilesReady')";
+                foreach (var operation in photoOperationIds) { id.Value=operation;command.ExecuteNonQuery(); }
+            }
+            transaction.Commit();
+        }
+    }
     public void BackupPhotoLifecycleOnce()
     {
         lock(gate)

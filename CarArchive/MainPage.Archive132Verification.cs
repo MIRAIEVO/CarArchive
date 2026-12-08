@@ -22,7 +22,7 @@ public sealed partial class MainPage
             var existing=Path.Combine(target,"renamed.jpg");
             File.Copy(source,existing);
             VM.State.Settings.ArchiveRoot=root;group.TargetBrand="BMW";group.FolderName="M3";RenderSelection();
-            if(!OpenBrandButton.IsEnabled || YearsEdit.Header?.ToString()!="生产年份")throw new Exception("Brand action or years label");
+            if(!OpenBrandButton.IsEnabled || !OpenModelButton.IsEnabled || ModelDirectoryPath()!=target || YearsEdit.Header?.ToString()!="生产年份")throw new Exception("Brand action or years label");
             var otherSource=await FixtureImageAsync(Path.Combine(directory,"other.jpg"),640,480);
             await VM.ImportAsync([otherSource],true,default);await VM.BackgroundImport;
             var other=VM.Selected!;
@@ -30,6 +30,8 @@ public sealed partial class MainPage
             var task=ArchiveCoreAsync();
             for(var attempt=0;attempt<150&&!ArchiveDuplicateBar.IsOpen;attempt++)await Task.Delay(25);
             if(!ArchiveDuplicateBar.IsOpen || ModalOpen())throw new Exception("Expected a nonmodal duplicate decision");
+            for (var i=0;i<120 && (ArchiveDuplicateSourceImage.Source is null || ArchiveDuplicateExistingImage.Source is null);i++) await Task.Delay(25);
+            if (ArchiveDuplicateSourceImage.Source is null || ArchiveDuplicateExistingImage.Source is null) throw new Exception("Missing duplicate thumbnails");
             GroupList.SelectedItem=other;
             if(VM.Selected!=other || !GroupList.IsEnabled)throw new Exception("Group list is blocked by archiving");
             var close=VisualDescendants(ArchiveDuplicateBar).OfType<Button>().First(button=>button.Content?.ToString()=="取消本组");
@@ -49,9 +51,41 @@ public sealed partial class MainPage
             VM.Selected=group;RenderSelection();
             if(!OpenBrandButton.IsEnabled)throw new Exception("Archived directory action disabled");
             await VerifyArchiveConcurrencyAsync(directory,root,group,other);
+            await VerifyArchiveMergeAsync(directory,root,group,other);
+            await VerifyGroupHistoryRetentionAsync(directory);
             File.WriteAllText(Path.Combine(directory,"result.txt"),"Passed");
         }
         catch(Exception error){File.WriteAllText(Path.Combine(directory,"result.txt"),error.ToString());}
+    }
+
+    private async Task VerifyGroupHistoryRetentionAsync(string fixture)
+    {
+        var path=await FixtureImageAsync(Path.Combine(fixture,"history.jpg"),456,322);
+        await VM.ImportAsync([path],true,default);
+        await VM.BackgroundImport;
+        var group=RequireGroup();
+        VM.Store.SaveJob(new ArchiveJob { GroupId=group.Id,Status="RedoDiscarded" });
+        for (var i=0;i<13;i++)
+        {
+            var before=VM.CaptureEdits([group]);
+            group.FolderName=$"Model {i}";
+            group.Confirmed.Series=$"Series {i}";
+            VM.RecordEdits(before,new() {group.Id});
+        }
+        var historyPath=Path.Combine(ViewModels.MainViewModel.DataDirectory,"edit-history.json");
+        List<ViewModels.MainViewModel.EditRecord> ReadHistory() =>
+            System.Text.Json.JsonSerializer.Deserialize<List<ViewModels.MainViewModel.EditRecord>>(File.ReadAllText(historyPath),StateStore.Json)!;
+        var count=-1;
+        for (var attempt=0;attempt<60;attempt++)
+        {
+            await Task.Delay(50);await VM.FlushWritesAsync();
+            count=ReadHistory().Count(edit=>edit.After.ContainsKey(group.Id));
+            if (count==10 && (await VM.ReadArchiveJobsAsync(group.Id)).Count==0) break;
+        }
+        if (count!=10 || (await VM.ReadArchiveJobsAsync(group.Id)).Count!=0) throw new Exception("The group operation limit was not applied");
+        VM.RemoveGroups([group]);await VM.FlushWritesAsync();
+        if (ReadHistory().Any(edit=>edit.Before.ContainsKey(group.Id) || edit.After.ContainsKey(group.Id)) || !File.Exists(path))
+            throw new Exception("Removing a group did not clear its history or preserve its source");
     }
 
     private async Task VerifyArchiveConcurrencyAsync(string directory,string root,PhotoGroup archived,PhotoGroup other)
@@ -109,6 +143,9 @@ public sealed partial class MainPage
             if(!GroupList.IsEnabled || !archived.IsWorking)throw new Exception("Archive disabled the group list");
             GroupList.SelectedItem=spare;
             if(VM.Selected!=spare)throw new Exception("Selection did not change during a file write");
+            PasteIdentity_Click(PasteIdentityButton,new RoutedEventArgs());
+            if (!pasteIdentityOpen || pasteIdentityFlyout is null) throw new Exception("Paste JSON did not open while another group was moving");
+            pasteIdentityFlyout.Hide();
             GroupList.SelectedItem=archived;
         });
         if(!archived.Archived || VM.Selected!=archived)throw new Exception("Auto-advance switch did not retain selection");
@@ -143,6 +180,37 @@ public sealed partial class MainPage
         await VerifyArchiveCompletionLoadAsync(directory,root,archived,other,spare);
     }
 
+    private async Task VerifyArchiveMergeAsync(string fixture,string root,PhotoGroup archived,PhotoGroup extraArchived)
+    {
+        var file=await FixtureImageAsync(Path.Combine(fixture,"merge-incoming.jpg"),711,533);
+        await VM.ImportAsync([file],true,default);
+        await VM.BackgroundImport;
+        var pending=VM.Selected!;
+        var otherRoot=Path.Combine(fixture,"changed-archive-root");
+        VM.State.Settings.ArchiveRoot=otherRoot;
+        pending.TargetBrand="Other brand";
+        pending.FolderName="Other model";
+        RenderSelection();
+        GroupList.SelectedItems.Add(archived);
+        GroupList.SelectedItems.Add(extraArchived);
+        UpdateMergeSelection();
+        if(SelectedGroups().Length!=3 || MergeSelectionButton.Visibility!=Visibility.Collapsed)
+            throw new Exception("Mixed merge allowed more than two groups");
+        GroupList.SelectedItems.Remove(extraArchived);
+        UpdateMergeSelection();
+        UpdateGroupContextAvailability(SelectedGroups());
+        if(SelectedGroups().Length!=2 || MergeSelectionButton.Visibility!=Visibility.Visible || !MergeGroupsMenu.IsEnabled)
+            throw new Exception("One archived group and one pending group must show the merge action");
+
+        ((IInvokeProvider)new ButtonAutomationPeer(MergeSelectionButton).GetPattern(PatternInterface.Invoke)).Invoke();
+        for(var attempt=0;attempt<280 && (mergingGroups || !pending.Archived);attempt++)await Task.Delay(25);
+        var expected=Path.Combine(root,"BMW","Unique first",Path.GetFileName(file));
+        if(!pending.Archived || !archived.Archived || File.Exists(file) || !File.Exists(expected) ||
+            !File.Exists(archived.Photos[0].Path) || Directory.Exists(otherRoot) || pending.TargetBrand!="BMW" || pending.FolderName!="Unique first")
+            throw new Exception("Mixed merge missed the logged target directory: "+pending.LastError);
+        File.WriteAllText(Path.Combine(fixture,"mixed-archive.txt"),"Passed: exactly two groups; original journal directory; selected source moved; original archived file intact.");
+    }
+
     private async Task VerifyArchiveCompletionLoadAsync(string directory,string root,PhotoGroup archived,PhotoGroup other,PhotoGroup last)
     {
         await Task.Run(()=>
@@ -163,6 +231,9 @@ public sealed partial class MainPage
             }
             return (Samples:samples,Rules:rules);
         });
+        var unarchived=await FixtureImageAsync(Path.Combine(directory,"editable-during-maintenance.jpg"),410,310);
+        await VM.ImportAsync([unarchived],true,default);
+        await VM.BackgroundImport;
         VM.State.NamingSamples=fixture.Samples;
         VM.State.LocalNamingRules=fixture.Rules;
         VM.SaveHeader();
@@ -188,6 +259,14 @@ public sealed partial class MainPage
                 GroupList.SelectedItem=next;
                 if(VM.Selected!=next)throw new Exception("Final archive maintenance blocked group selection");
                 selections++;
+                if(selections==1)
+                {
+                    var editable=VM.Groups.First(candidate=>candidate.Editable);
+                    GroupList.SelectedItem=editable;
+                    PasteIdentity_Click(PasteIdentityButton,new RoutedEventArgs());
+                    if (!pasteIdentityOpen) throw new Exception("Paste JSON did not open during archive maintenance");
+                    pasteIdentityFlyout?.Hide();
+                }
                 if(selections>10 && VM.Naming.Guide!=previousGuide && VM.State.NamingSamples.Any(sample=>sample.Identity.Series=="X2"))break;
                 await Task.Delay(35);
             }

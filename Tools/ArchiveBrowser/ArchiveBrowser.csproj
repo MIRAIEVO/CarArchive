@@ -4,7 +4,7 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion><RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget><UseWinUI>true</UseWinUI><WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained><WinUISDKReferences>false</WinUISDKReferences>
-    <ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>Browser.ico</ApplicationIcon><Version>2.0.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>Browser.ico</ApplicationIcon><Version>2.0.1</Version>
     <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <ItemGroup>

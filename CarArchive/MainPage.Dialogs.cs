@@ -153,13 +153,25 @@ public sealed partial class MainPage
         if(VM.Busy) return;
         try
         {
-            var jobs=await VM.ReadArchiveJobsAsync();
+            var groupAtOpen=RequireGroup();
+            var jobsRequest=VM.ReadArchiveJobsAsync(groupAtOpen.Id);
+            var photosRequest=VM.ReadPhotoOperationsAsync(groupAtOpen.Id);
+            await Task.WhenAll(jobsRequest,photosRequest);
+            var jobs=await jobsRequest;
+            var photoOperations=await photosRequest;
+            var edits=VM.GroupEdits(groupAtOpen.Id);
             var list=new ListView { ItemsSource=jobs.Select(j=>$"{j.CreatedAt:MM-dd HH:mm} · {(j.Direction=="Archive"?"归档":"撤销")} · {j.Status} · {j.Entries.Count(x=>x.Stage=="Done")}/{j.Entries.Count} 张").ToList(),MaxHeight=220,MinWidth=500 };
             var details=Paragraph("选择记录可查看每一张照片的源位置、目标位置、阶段和错误。中断任务不会在启动时自动执行。");
             list.SelectionChanged+=(_,_)=> { if(list.SelectedIndex>=0) { var j=jobs[list.SelectedIndex]; details.Text=string.Join("\n\n",j.Entries.Select(x=>$"{x.Stage}\n{x.Source}\n→ {x.Destination}"+(x.Error.Length>0?"\n错误："+x.Error:""))); } };
             var panel=new StackPanel { Spacing=12 }; panel.Children.Add(list); panel.Children.Add(new ScrollViewer { Content=details,MaxHeight=260 });
-            panel.Children.Add(new Expander { Header="独立副本与回收记录",Content=BuildPhotoOperationHistoryPanel(),HorizontalAlignment=HorizontalAlignment.Stretch });
-            var result=await DialogAsync("文件操作记录",new ScrollViewer { Content=panel,MaxHeight=590 },"恢复中断任务","撤销选中归档");
+            if (edits.Count>0)
+            {
+                var listOfEdits=new ListView { MaxHeight=170,ItemsSource=edits.Select(edit=>$"{new DateTime(edit.Sequence,DateTimeKind.Utc).ToLocalTime():MM-dd HH:mm} · {EditHistoryLabel(edit,groupAtOpen.Id)}").ToArray() };
+                panel.Children.Add(new Expander { Header="名称、字段与分组编辑",Content=listOfEdits,HorizontalAlignment=HorizontalAlignment.Stretch });
+            }
+            if (photoOperations.Count>0)
+                panel.Children.Add(new Expander { Header="独立副本与回收记录",Content=BuildPhotoOperationHistoryPanel(groupAtOpen.Id,photoOperations),HorizontalAlignment=HorizontalAlignment.Stretch });
+            var result=await DialogAsync("本组操作记录 · "+groupAtOpen.Title,new ScrollViewer { Content=panel,MaxHeight=590 },"恢复中断任务","撤销选中归档");
             if(list.SelectedIndex>=0 && result!=ContentDialogResult.None)
             {
                 var job=jobs[list.SelectedIndex];
@@ -170,6 +182,32 @@ public sealed partial class MainPage
         }
         catch(Exception error) { VM.Status=error.Message; }
     }
+    private static string EditHistoryLabel(ViewModels.MainViewModel.EditRecord edit,string id)
+    {
+        var before=edit.Before.TryGetValue(id,out var original)?JsonSerializer.Deserialize<PhotoGroup>(original,StateStore.Json):null;
+        var after=edit.After.TryGetValue(id,out var modified)?JsonSerializer.Deserialize<PhotoGroup>(modified,StateStore.Json):null;
+        var changes=new List<string>();
+        if (before is null) changes.Add("建立分组");
+        else if (after is null) changes.Add("调整分组");
+        else
+        {
+            if (before.FolderName!=after.FolderName) changes.Add($"名称 {before.FolderName} → {after.FolderName}");
+            if (before.TargetBrand!=after.TargetBrand) changes.Add($"品牌目录 {before.TargetBrand} → {after.TargetBrand}");
+            foreach (var (label,previous,current) in IdentityChanges(before.Confirmed,after.Confirmed))
+                if (previous!=current) changes.Add($"{label} {previous} → {current}");
+            if (before.Photos.Count!=after.Photos.Count) changes.Add($"照片 {before.Photos.Count} → {after.Photos.Count} 张");
+        }
+        if (changes.Count==0) changes.Add("编辑分组");
+        if (edit.Undone) changes.Add("已撤回");
+        return string.Join(" · ",changes);
+    }
+    private static (string Label,string Previous,string Current)[] IdentityChanges(CarIdentity before,CarIdentity after) =>
+    [
+        ("品牌",before.Brand,after.Brand),("车系",before.Series,after.Series),("型号",before.Variant,after.Variant),
+        ("车身",before.Body,after.Body),("名称",before.OfficialName,after.OfficialName),
+        ("代次",before.Generation,after.Generation),("代号",before.Code,after.Code),
+        ("改款",before.Phase,after.Phase),("套件",before.Package,after.Package),("生产年份",before.ProductionYears,after.ProductionYears)
+    ];
     private async void Rules_Click(object sender,RoutedEventArgs e)
     {
         if(VM.Busy) return;

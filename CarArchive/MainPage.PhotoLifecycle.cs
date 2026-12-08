@@ -17,7 +17,7 @@ public sealed partial class MainPage
             while(independentPhotoPreparationRequested && !categoryClosed)
             {
                 independentPhotoPreparationRequested=false;
-                try { await VM.RecoverEditHistoryAsync();await VM.EnsureIndependentPhotoSourcesAsync(); }
+                try { await VM.RecoverEditHistoryAsync();await VM.EnsureIndependentPhotoSourcesAsync();VM.ScheduleHistoryRetention(VM.Groups.Select(group=>group.Id).ToArray()); }
                 catch(OperationCanceledException) { VM.Status="独立照片准备已取消，可在操作记录中恢复。"; }
                 catch(Exception error) { VM.Status="独立照片准备未完成："+error.Message;Notice.Severity=InfoBarSeverity.Warning; }
             }
@@ -64,14 +64,14 @@ public sealed partial class MainPage
         }
         catch(Exception error) { VM.Status=error.Message;Notice.Severity=InfoBarSeverity.Warning; }
     }
-    private FrameworkElement BuildPhotoOperationHistoryPanel()
+    private FrameworkElement BuildPhotoOperationHistoryPanel(string groupId,List<PhotoFileOperation> operations)
     {
-        var panel=new StackPanel { Spacing=8 };var operations=VM.PhotoOperations.ToList();
+        var panel=new StackPanel { Spacing=8 };
         var list=new ListView { MaxHeight=170,MinWidth=340 };
         var details=Paragraph("选择独立副本或源照片回收记录。中断回收仅恢复已经计划且校验通过的文件，绝不永久删除。");
         var resume=new Button { Content="恢复所选照片操作" };var cancel=new Button { Content="取消所选副本任务" };var trash=new Button { Content="打开回收站" };trash.Click+=OpenRecycleBin_Click;
         void Reload(string? id=null)
-        { operations=VM.PhotoOperations.ToList();list.ItemsSource=operations.Select(o=>$"{o.CreatedAt:MM-dd HH:mm} · {(o.Kind=="Recycle"?"回收源照片":o.Kind=="Isolate"?"升级独立副本":"复制分组")} · {o.Status} · {o.Entries.Count(e=>e.Stage is "Ready" or "Attached" or "Recycled" or "Removed")}/{o.Entries.Count} 张").ToArray();if(id is not null) list.SelectedIndex=operations.FindIndex(o=>o.Id==id); }
+        { list.ItemsSource=operations.Select(o=>$"{o.CreatedAt:MM-dd HH:mm} · {(o.Kind=="Recycle"?"回收源照片":o.Kind=="Isolate"?"升级独立副本":"复制分组")} · {o.Status} · {o.Entries.Count(e=>e.Stage is "Ready" or "Attached" or "Recycled" or "Removed")}/{o.Entries.Count} 张").ToArray();if(id is not null) list.SelectedIndex=operations.FindIndex(o=>o.Id==id); }
         void Show()
         {
             var op=list.SelectedIndex>=0 && list.SelectedIndex<operations.Count?operations[list.SelectedIndex]:null;
@@ -83,7 +83,7 @@ public sealed partial class MainPage
         async Task Act(bool abandon)
         {
             if(list.SelectedIndex<0 || list.SelectedIndex>=operations.Count) return;var operation=operations[list.SelectedIndex];resume.IsEnabled=cancel.IsEnabled=false;
-            try { if(abandon) await VM.CancelPhotoCopyAsync(operation.Id);else await VM.ResumePhotoOperationAsync(operation.Id);Reload(operation.Id);Show(); }
+            try { if(abandon) await VM.CancelPhotoCopyAsync(operation.Id);else await VM.ResumePhotoOperationAsync(operation.Id);operations=await VM.ReadPhotoOperationsAsync(groupId);Reload(operation.Id);Show(); }
             catch(Exception error) { details.Text=error.Message;Reload(operation.Id);Show(); }
         }
         resume.Click+=async(_,_)=>await Act(false);cancel.Click+=async(_,_)=>await Act(true);

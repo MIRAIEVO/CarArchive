@@ -8,7 +8,7 @@ public sealed partial class MainPage
 {
     private void InitializeToolbox()
     {
-        ToolboxIcon.Content=NavigationIcon("toolbox",18,foregroundSource:ToolboxButton);
+        ToolboxIcon.Content=NavigationIcon("toolbox",(int)(double)Application.Current.Resources["ToolbarIconSize"],foregroundSource:ToolboxButton);
         DuplicateCheckerMenuItem.Icon=new SymbolIcon(Symbol.Copy);
     }
 

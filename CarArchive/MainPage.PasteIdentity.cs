@@ -6,13 +6,14 @@ public sealed partial class MainPage
 {
  private Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase? pasteIdentityFlyout;
  private bool pasteIdentityOpen;
- private async void PasteIdentity_Click(object sender,RoutedEventArgs e)
+ private void PasteIdentity_Click(object sender,RoutedEventArgs e)
  {
   try
   {
    if(pasteIdentityOpen)return;
    var group=RequireGroup();if(!group.Editable)return;
-   VM.MarkTouched(group);await VM.PrepareNamingGuideAsync();if(VM.Selected!=group||!group.Editable||pasteIdentityOpen)return;
+   if (!ReferenceEquals(VM.Selected,group) || !PasteIdentityButton.IsLoaded || XamlRoot is null) return;
+   CrashJournal.Trace("Identity.Paste.Open",group.Id);
    var input=new TextBox {AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,PlaceholderText="粘贴车型 JSON",VerticalAlignment=VerticalAlignment.Stretch};
    ScrollViewer.SetVerticalScrollBarVisibility(input,ScrollBarVisibility.Auto);
    ScrollViewer.SetHorizontalScrollBarVisibility(input,ScrollBarVisibility.Disabled);
@@ -43,6 +44,7 @@ public sealed partial class MainPage
     if(identity is null)return;
     if(VM.Selected!=group || !group.Editable){VM.Status="当前分组已改变，请重新粘贴。";flyout.Hide();return;}
     ApplyPastedIdentity(group,identity);flyout.Hide();RenderSelection();
+    CrashJournal.Trace("Identity.Paste.Applied",group.Id);
    }
    input.TextChanged+=(_,_)=>
    {
@@ -63,7 +65,7 @@ public sealed partial class MainPage
    flyout.Closed+=(_,_)=> {pasteIdentityOpen=false;if(ReferenceEquals(pasteIdentityFlyout,flyout))pasteIdentityFlyout=null;};
    CloseAllSuggestions();pasteIdentityOpen=true;flyout.ShowAt(PasteIdentityButton);
   }
-  catch(Exception error){pasteIdentityOpen=false;VM.Status=error.Message;}
+  catch(Exception error){pasteIdentityOpen=false;pasteIdentityFlyout=null;CrashJournal.Fault("Identity.Paste.Open",error,VM.Selected?.Id);VM.Status=error.Message;}
  }
  private void ApplyPastedIdentity(PhotoGroup group,CarIdentity identity)
  {

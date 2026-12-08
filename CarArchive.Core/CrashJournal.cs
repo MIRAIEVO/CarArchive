@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -34,6 +35,7 @@ public sealed class CrashJournal : IDisposable
         try
         {
             Directory.CreateDirectory(directory);PruneReports();
+            AttachLauncherReports();
             if(File.Exists(pending))
             {
                 var previous=File.ReadAllText(pending);
@@ -116,11 +118,34 @@ public sealed class CrashJournal : IDisposable
         var pulse=Interlocked.Read(ref uiHeartbeat);
         var now=DateTimeOffset.UtcNow;
         var heartbeat=pulse==0?(DateTimeOffset?)null:new DateTimeOffset(pulse,TimeSpan.Zero);
-        return JsonSerializer.Serialize(new { Version=3,StartedProcess=Environment.ProcessId,StartedAt=startedAt,
+        return JsonSerializer.Serialize(new { Version=4,StartedProcess=Environment.ProcessId,StartedAt=startedAt,
             CheckpointAt=now,LastUiHeartbeat=heartbeat,UiHeartbeatAgeMs=(now-heartbeat)?.TotalMilliseconds,UiThread=uiThread,
             AppVersion=System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(),OS=Environment.OSVersion.VersionString,
             Runtime=Environment.Version.ToString(),MemoryBytes=process.WorkingSet64,PrivateBytes=process.PrivateMemorySize64,
             LastObservedUiInteropFailure=interop,RecentActions=recent },StateStore.Json);
+    }
+    private void AttachLauncherReports()
+    {
+        foreach (var path in Directory.EnumerateFiles(directory,"crash-*.json"))
+        {
+            try
+            {
+                var report=JsonNode.Parse(File.ReadAllText(path))?.AsObject();
+                if (report is null || report["ExitCode"] is not null ||
+                    report["Session"]?["StartedProcess"]?.GetValue<int>() is not { } pid) continue;
+                var marker=Path.Combine(directory,$"exit-{pid}.txt");
+                if (!File.Exists(marker) || File.GetLastWriteTimeUtc(marker)<File.GetCreationTimeUtc(path).AddSeconds(-2)) continue;
+                var details=File.ReadAllLines(marker);
+                if (!int.TryParse(details.FirstOrDefault(),out var exitCode)) continue;
+                report["ExitCode"]=exitCode;
+                report["ExitCodeHex"]=$"0x{exitCode:X8}";
+                if (details.Length==5)
+                    report["WindowsFault"]=JsonSerializer.SerializeToNode(new NativeFault(details[1],details[2],details[3],details[4]));
+                NamingGuideStore.WriteAtomic(path,report.ToJsonString(new JsonSerializerOptions(StateStore.Json) {WriteIndented=true}),false);
+                File.Delete(marker);
+            }
+            catch (Exception) { /* Keep the original report if launcher data is unavailable. */ }
+        }
     }
     private void SaveReport(string reason,Exception? error,string recent,int? exitCode=null,NativeFault? native=null)
     {

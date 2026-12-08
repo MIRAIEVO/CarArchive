@@ -13,13 +13,15 @@ public sealed class ArchiveService(IStateStore store)
     }
     public async Task<ArchiveJob> PlanAsync(PhotoGroup group, string root, string brand, string folder, CancellationToken ct, WorkspaceState? state=null,
         Func<ArchiveDuplicate,CancellationToken,Task<ArchiveDuplicateChoice>>? decide=null,
-        Func<IReadOnlyList<ArchiveDuplicate>,CancellationToken,Task>? recycle=null)
+        Func<IReadOnlyList<ArchiveDuplicate>,CancellationToken,Task>? recycle=null,bool requireExistingDirectory=false)
     {
         if (!Path.IsPathFullyQualified(root)) throw new ArgumentException("请先选择归档根目录。");
         var directory = Path.Combine(Path.GetFullPath(root), NamingService.SafeSegment(brand), NamingService.SafeSegment(folder));
         var job = new ArchiveJob { GroupId = group.Id };
         var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var bySize=Directory.Exists(directory)
+        var directoryExists=Directory.Exists(directory);
+        if(requireExistingDirectory && !directoryExists)throw new DirectoryNotFoundException("目标分组的归档目录已移动或不存在。");
+        var bySize=directoryExists
             ? Directory.EnumerateFiles(directory).Where(path=>!path.EndsWith(".partial",StringComparison.OrdinalIgnoreCase)).ToLookup(path=>new FileInfo(path).Length)
             : Array.Empty<string>().ToLookup(_=>0L);
         var hashes=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);

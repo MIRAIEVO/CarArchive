@@ -16,6 +16,15 @@ internal static class ReleaseUpdateTests
             var found=await updates.CheckAsync(new Version(1,4,2),default);
             Require(found?.Version==new Version(1,4,3) && found.FileName==Releases.Name);
         });
+        test("Startup compares releases without relying on downloadable assets",async ()=>
+        {
+            using var client=new HttpClient(new ReleaseMetadata());
+            var updates=new ReleaseUpdateService(client);
+            Require(await updates.CheckLatestVersionAsync(new Version(2,0,1),default)==new Version(2,0,2));
+            Require(await updates.CheckLatestVersionAsync(new Version(2,0,2,0),default) is null);
+            Require(await updates.CheckLatestVersionAsync(new Version(3,0),default) is null);
+            Require(ReleaseUpdateService.LatestReleasePage.AbsoluteUri=="https://github.com/MIRAIEVO/CarArchive/releases/latest");
+        });
         test("Updates validate SHA-256, preserve existing copies and clean failed downloads",async ()=>
         {
             using var client=new HttpClient(new Releases());
@@ -47,6 +56,16 @@ internal static class ReleaseUpdateTests
     }
 
     private static void Require(bool condition){if(!condition)throw new Exception("Update assertion failed");}
+
+    private sealed class ReleaseMetadata : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)
+        {
+            Require(request.RequestUri?.AbsoluteUri=="https://api.github.com/repos/MIRAIEVO/CarArchive/releases/latest");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {Content=new StringContent("""{"tag_name":"v2.0.2","draft":false,"prerelease":false}""")});
+        }
+    }
 
     private sealed class Releases : HttpMessageHandler
     {

@@ -32,7 +32,12 @@ public sealed partial class MainPage
             var importCenter=ImportGroupButton.TransformToVisual(TopBar).TransformPoint(new(0,0)).Y+ImportGroupButton.ActualHeight/2;
             var batchCenter=BatchImportButton.TransformToVisual(TopBar).TransformPoint(new(0,0)).Y+BatchImportButton.ActualHeight/2;
             Check(Math.Abs(TopBar.ActualHeight-40)<.5 && Math.Abs(modeCenter-importCenter)<1 && Math.Abs(modeCenter-batchCenter)<1,"Top commands align vertically in a compact 40-pixel row: "+JsonSerializer.Serialize(new { BarHeight=TopBar.ActualHeight,ModeHeight=ModeButton.ActualHeight,ModeCenter=modeCenter,ImportHeight=ImportGroupButton.ActualHeight,ImportCenter=importCenter,BatchHeight=BatchImportButton.ActualHeight,BatchCenter=batchCenter }));
-            Check(Math.Abs(ImportGroupLabel.FontSize-ModeDescription.FontSize)<.1 && Math.Abs(BatchImportLabel.FontSize-ModeDescription.FontSize)<.1,"Import labels use the reduced font size shared by other secondary text.");
+            FrameworkElement[] controls=[ModeButton,UploadMultipleToggle,ImportGroupButton,BatchImportButton,ToolboxButton,MoreButton];
+            double Center(FrameworkElement element)=>element.TransformToVisual(TopBar).TransformPoint(new()).Y+element.ActualHeight/2;
+            Check(controls.All(element=>Math.Abs(element.ActualHeight-36)<.5 && Math.Abs(Center(element)-modeCenter)<1),
+                "Top controls share a 36-pixel height and center.");
+            Check(new[]{ModeLabel.FontSize,UploadMultipleToggle.FontSize,ImportGroupLabel.FontSize,
+                BatchImportLabel.FontSize,ToolboxLabel.FontSize}.All(size=>size==13),"Top labels share a 13-pixel font size.");
             var moreMenu=MoreButton.Flyout as MenuFlyout;
             Check(moreMenu is not null && moreMenu.Items.Count==4,"The compact command row retains settings, naming, history, and undo actions.");
             var folderInput=VisualChild<TextBox>(FolderEdit);

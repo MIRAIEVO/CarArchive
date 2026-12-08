@@ -48,6 +48,7 @@ public sealed partial class MainPage
         App.MainWindow!.Closed += (_, _) => { categoryClosed=true;categoryCancellation?.Cancel();previewCancellation?.Cancel();FlushEditor();VM.Close();CrashJournal.Current?.Complete(); };
         RenderSelection();
         _ = InitializeNamingGuideAsync();
+        _ = CheckStartupUpdateAsync();
         VM.PropertyChanged+=(_,args)=> { if(args.PropertyName==nameof(VM.Selected)) DispatcherQueue.TryEnqueue(()=> { if(!rendering && displayed!=VM.Selected) { FlushEditor();RenderSelection(); } }); };
 #if DEBUG
         var args=Environment.GetCommandLineArgs(); var verifyIndex=Array.IndexOf(args,"--verify");
@@ -352,7 +353,7 @@ public sealed partial class MainPage
             TextWrapping=TextWrapping.Wrap
         };
         if(!await ConfirmAsync("removeGroups","删除选中分组",confirmation,"删除")) return;
-        try { editorSaveTimer.Stop();FlushEditor();var before=VM.CaptureEdits(groups);VM.RemoveGroups(groups);if(groups.All(g=>!g.Archived)) VM.RecordEdits(before,groups.Select(g=>g.Id).ToHashSet());RenderSelection(); }
+        try { editorSaveTimer.Stop();FlushEditor();VM.RemoveGroups(groups);RenderSelection(); }
         catch(Exception error) { VM.Status=error.Message; }
     }
     private async void DeleteSelectedArchivedGroups_Click(object sender,RoutedEventArgs e)
@@ -389,7 +390,7 @@ public sealed partial class MainPage
     private void Deep_Click(object sender,RoutedEventArgs e)=>ExecuteCommand("verify",sender,e);
     private async Task QueryGroupAsync(bool deep)
     {
-        try { CapturePreviewVideoPosition();FlushEditor();var group=RequireGroup();if(!group.Editable) throw new InvalidOperationException("本组正在执行任务或已归档。");if(deep && group.Confirmed.Series.Length==0 && group.Confirmed.Variant.Length==0) throw new InvalidOperationException("请先AI识别或填写待查证车型。");var settings=VM.CaptureSettings();VM.SaveGroup(group);await VM.RunGroupAsync(group,deep?"深入查证":"联网识别",false,ct=>VM.RecognizeAsync(group,deep,ct,settings));if(VM.Selected==group && narrowLayout && group.Suggestion is not null) PaneBox.SelectedIndex=2; }
+        try { CapturePreviewVideoPosition();FlushEditor();var group=RequireGroup();if(!group.Editable) throw new InvalidOperationException("本组正在执行任务或已归档。");if(deep && group.Confirmed.Series.Length==0 && group.Confirmed.Variant.Length==0) throw new InvalidOperationException("请先AI识别或填写待查证车型。");var settings=VM.CaptureSettings();var before=VM.CaptureEdits([group]);VM.SaveGroup(group);await VM.RunGroupAsync(group,deep?"深入查证":"联网识别",false,ct=>VM.RecognizeAsync(group,deep,ct,settings));if (group.TaskState==GroupTaskState.Completed) VM.RecordEdits(before,new() {group.Id});if(VM.Selected==group && narrowLayout && group.Suggestion is not null) PaneBox.SelectedIndex=2; }
         catch(Exception error) { VM.Status=error.Message; }
     }
     private void Cancel_Click(object sender,RoutedEventArgs e) { if(VM.Selected is not null) VM.Tasks.Cancel(VM.Selected.Id); }
@@ -422,9 +423,67 @@ public sealed partial class MainPage
     private bool mergingGroups;
     private async void Merge_Click(object sender,RoutedEventArgs e)
     {
-        if(mergingGroups)return;var groups=GroupList.SelectedItems.OfType<PhotoGroup>().OrderBy(g=>VM.Groups.IndexOf(g)).ToList();
-        try {mergingGroups=true;await DismissContextAsync();if(groups.Count<2||groups.Any(g=>!g.Editable||!VM.Groups.Contains(g)))throw new InvalidOperationException("请选择至少两个可编辑分组。");await AnimateMergeAsync(groups,()=>{if(groups.Any(g=>!g.Editable||!VM.Groups.Contains(g)))throw new InvalidOperationException("分组已改变，请重新合并。");FlushEditor();var before=VM.CaptureEdits(groups);VM.Merge(groups);VM.RecordEdits(before,groups.Select(g=>g.Id).ToHashSet());RenderSelection();});}
-        catch(Exception error){VM.Status=error.Message;}finally{mergingGroups=false;}
+        if(mergingGroups)return;
+        var groups=SelectedGroups();
+        try
+        {
+            mergingGroups=true;
+            await DismissContextAsync();
+            if(!CanMergeGroups(groups) || groups.Any(group=>!VM.Groups.Contains(group)))
+                throw new InvalidOperationException("请选择至少两个待归档分组，或一个已归档分组和一个待归档分组。");
+            if(ArchiveMergePair(groups) is { } pair)
+            {
+                await ArchiveIntoGroupAsync(pair.Pending,pair.Archived);
+                return;
+            }
+            await AnimateMergeAsync(groups,()=>
+            {
+                if(groups.Any(group=>!group.Editable || !VM.Groups.Contains(group)))
+                    throw new InvalidOperationException("分组已改变，请重新合并。");
+                FlushEditor();
+                var before=VM.CaptureEdits(groups);
+                VM.Merge(groups);
+                VM.RecordEdits(before,groups.Select(group=>group.Id).ToHashSet());
+                RenderSelection();
+            });
+        }
+        catch(Exception error){VM.Status=error.Message;}
+        finally{mergingGroups=false;}
+    }
+    private async Task ArchiveIntoGroupAsync(PhotoGroup pending,PhotoGroup archived)
+    {
+        FlushEditor();
+        var revision=VM.SelectionRevision;
+        await VM.RunGroupAsync(pending,"归档",true,async ct=>
+        {
+            if(!VM.Groups.Contains(archived) || archived is not {Archived:true,IsWorking:false,FilesPending:false})
+                throw new InvalidOperationException("目标分组已改变，请重新选择。");
+            var job=(await VM.ReadArchiveJobsAsync(archived.Id))
+                .FirstOrDefault(job=>job.Direction=="Archive" && job.Status=="Completed");
+            if(job?.Entries.FirstOrDefault()?.Destination is not {Length:>0} path || !Path.IsPathFullyQualified(path))
+                throw new InvalidOperationException("找不到目标分组的原归档记录。");
+            var directory=Path.GetDirectoryName(path)!;
+            var brandDirectory=Path.GetDirectoryName(directory);
+            var root=Path.GetDirectoryName(brandDirectory);
+            if(root is null || job.Entries.Any(entry=>!string.Equals(Path.GetDirectoryName(entry.Destination),directory,StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("目标分组没有唯一的归档目录。");
+            var brand=Path.GetFileName(brandDirectory)!;
+            var folder=Path.GetFileName(directory);
+            await VM.ArchiveAsync(pending,ct,root,brand,folder,
+                (duplicate,token)=>ConfirmArchiveDuplicateAsync(pending,duplicate,token),
+                autoAdvance:false,requireExistingDirectory:true);
+            if(!pending.Archived)return;
+            pending.TargetBrand=brand;
+            pending.FolderName=folder;
+            pending.ManualTargetBrand=true;
+            pending.ManualName=true;
+            pending.AppliedRule="沿用所选归档目录";
+            VM.SaveGroup(pending);
+            VM.Status=$"已移入 {brand} / {folder}。";
+        });
+        if(categoryClosed)return;
+        if(pending.Archived)VM.AdvanceAfterArchive(pending,revision);
+        else if(pending.LastError.Length>0)VM.Status=pending.LastError;
     }
     private void Split_Click(object sender,RoutedEventArgs e) {var group=RequireGroup();var photos=PhotoList.SelectedItems.OfType<Photo>().ToList();LocalAction(()=>VM.Split(group,photos));}
     private void Exclude_Click(object sender,RoutedEventArgs e) => LocalAction(()=> { var g=RequireGroup(); if(!g.Editable) throw new InvalidOperationException("本组暂不可编辑。"); foreach(var p in PhotoList.SelectedItems.OfType<Photo>()) p.Excluded=!p.Excluded;VM.MarkTouched(g); InvalidateEvidence(g,"照片范围已改变"); });
@@ -516,8 +575,9 @@ public sealed partial class MainPage
     {
         var finished=group.TaskState is GroupTaskState.Completed or GroupTaskState.Failed or GroupTaskState.Canceled;
         if(finished && group.TaskKind is "归档" or "恢复归档" or "撤销") ScheduleArchiveCatalogRefreshAsync().Forget(VM);
+        if(GroupList.SelectedItems.Contains(group))UpdateMergeSelection();
         if(VM.Selected!=group)return;
-        RefreshActionPresentation();UpdateMergeSelection();UpdateThumbnailSelectionActions();
+        RefreshActionPresentation();UpdateThumbnailSelectionActions();
         if(finished)DispatcherQueue.TryEnqueue(()=>{if(!categoryClosed && VM.Selected==group)RenderSelection();});
     }
     private int archiveGuideRefresh;
@@ -537,9 +597,14 @@ public sealed partial class MainPage
         var decision=new TaskCompletionSource<ArchiveDuplicateChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         archiveDuplicateDecision=decision;
         ArchiveDuplicateBar.Title="归档发现相同内容 · "+group.Title;
-        ArchiveDuplicateDetails.Text=$"待移动 {Path.GetFileName(duplicate.Source)} · 已有 {Path.GetFileName(duplicate.Existing)}";
-        ToolTipService.SetToolTip(ArchiveDuplicateDetails,$"待移动：{duplicate.Source}\n已有：{duplicate.Existing}");
+        ArchiveDuplicateSourceName.Text="待移动 · "+Path.GetFileName(duplicate.Source);
+        ArchiveDuplicateExistingName.Text="已有 · "+Path.GetFileName(duplicate.Existing);
+        ToolTipService.SetToolTip(ArchiveDuplicateSourceName,duplicate.Source);
+        ToolTipService.SetToolTip(ArchiveDuplicateExistingName,duplicate.Existing);
+        using var previews=CancellationTokenSource.CreateLinkedTokenSource(ct);
         ArchiveDuplicateBar.IsOpen=true;
+        _=ShowDuplicateThumbnailAsync(ArchiveDuplicateSourceImage,duplicate.Source,previews.Token);
+        _=ShowDuplicateThumbnailAsync(ArchiveDuplicateExistingImage,duplicate.Existing,previews.Token);
         using var registration=ct.Register(()=>decision.TrySetCanceled(ct));
         try
         {
@@ -547,7 +612,29 @@ public sealed partial class MainPage
             if(choice==ArchiveDuplicateChoice.Cancel)VM.Tasks.Cancel(group.Id);
             return choice;
         }
-        finally {archiveDuplicateDecision=null;ArchiveDuplicateBar.IsOpen=false;}
+        finally
+        {
+            previews.Cancel();
+            archiveDuplicateDecision=null;
+            ArchiveDuplicateBar.IsOpen=false;
+            ArchiveDuplicateSourceImage.Source=null;
+            ArchiveDuplicateExistingImage.Source=null;
+        }
+    }
+    private async Task ShowDuplicateThumbnailAsync(Image image,string path,CancellationToken ct)
+    {
+        try
+        {
+            var thumbnail=await VM.Images.EnsureThumbnailAsync(new Photo {Path=path},ct);
+            if (ct.IsCancellationRequested || thumbnail.Length==0) return;
+            var file=await StorageFile.GetFileFromPathAsync(thumbnail);
+            using var stream=await file.OpenReadAsync();
+            var bitmap=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            if (!ct.IsCancellationRequested) image.Source=bitmap;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { CrashJournal.Fault("Archive.Duplicate.Thumbnail",error); }
     }
     private void ArchiveDuplicateDecision_Click(object sender,RoutedEventArgs args)
     {

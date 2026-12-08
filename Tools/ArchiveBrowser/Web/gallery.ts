@@ -1,7 +1,10 @@
 type MediaRow={path:string;name:string;brand:string;model:string;kind:string;date:string;place:string;size:number};
 type State={root:string;status:string;revision:number;limit:number;paired:string};
 type Cover={path:string;stamp:string;count:number};
-type LocationEntry={brand:string;model:string;media:boolean;offset:number;top:number};
+const mediaFields=["brandText","modelText","search","kind","after","before","place"] as const;
+type MediaFilters=Partial<Record<typeof mediaFields[number],string>>;
+type DirectorySearch={target:"brand"|"model";brand:string;model:string};
+type LocationEntry={brand:string;model:string;media:boolean;offset:number;top:number;filters?:MediaFilters};
 type Command="copy"|"move"|"label"|"transfer"|"recycle";
 const $=(id:string)=>document.getElementById(id)!;
 const value=(id:string)=>($(id) as HTMLInputElement).value;
@@ -16,15 +19,17 @@ let folders:Record<string,string[]>={}, state:State;
 const logos=new Map<string,{file:string}>();
 const brandKey=(name:string)=>name.normalize("NFKD").replace(/\p{M}/gu,"").trim().replace(/[\s_-]+/g," ").toLowerCase();
 let brand="",model="",media=false,offset=0,total=0,version=0,anchor=-1,active="",previewPath="",seen="",working=false;
+let directorySearch:DirectorySearch|undefined,mediaFilters:MediaFilters|undefined;
 let items:MediaRow[]=[],selected=new Set<string>(),clip:{cmd:Command,paths:string[],root:string}|null=null, dragSource="";
 const preferenceKey="cararchive-gallery-view";
-let view={layout:"grid",size:"medium",sort:"name"};
+let view={layout:"grid",size:"medium",sort:"name",groupByLetter:false};
 try{
  const saved=JSON.parse(localStorage.getItem(preferenceKey)||"null");
  if(saved){
   if(["grid","list"].includes(saved.layout))view.layout=saved.layout;
   if(["small","medium","large"].includes(saved.size))view.size=saved.size;
   if(["name","name_desc","recent","old","size"].includes(saved.sort))view.sort=saved.sort;
+  view.groupByLetter=saved.groupByLetter===true;
  }
 }catch{}
 let history:LocationEntry[]=[{brand:"",model:"",media:false,offset:0,top:0}],historyIndex=0,folderTarget="";
@@ -37,30 +42,33 @@ async function dialog(title:string,body:Node[],ok="确定"):Promise<boolean>{
  return new Promise(resolve=>{d.returnValue="cancel";d.addEventListener("close",()=>resolve(d.returnValue==="ok"),{once:true});d.showModal();});
 }
 const bytes=(n:number)=>n>=1073741824?(n/1073741824).toFixed(1)+" GB":(n/1048576).toFixed(1)+" MB";
-function buttons(){const has=selected.size>0;$("commands").hidden=!media||(!has&&!clip);$("count").textContent="已选 "+selected.size+" 项";
+function buttons(){const has=selected.size>0,show=media&&!directorySearch;$("selection-slot").hidden=!show;$("commands").hidden=!show||(!has&&!clip);$("count").textContent="已选 "+selected.size+" 项";
  document.querySelectorAll<HTMLButtonElement>("[data-act]").forEach(n=>n.disabled=!has||working);($("paste") as HTMLButtonElement).disabled=!clip||!model||working;
  document.querySelectorAll<HTMLElement>(".card[data-path]").forEach(n=>{const on=selected.has(n.dataset.path!);n.classList.toggle("selected",on);n.setAttribute("aria-pressed",String(on));});}
 function syncHistory(){
  ($("back") as HTMLButtonElement).disabled=historyIndex===0;
  ($("forward") as HTMLButtonElement).disabled=historyIndex===history.length-1;
 }
-function saveLocation(){history[historyIndex]={brand,model,media,offset,top:$("scroll").scrollTop};}
+function saveLocation(){history[historyIndex]={brand,model,media,offset,top:$("scroll").scrollTop,filters:mediaFilters};}
 function openLocation(entry:LocationEntry){
- ({brand,model,media,offset}=entry);selected.clear();anchor=-1;active="";
+ ({brand,model,media,offset,filters:mediaFilters}=entry);selected.clear();anchor=-1;active="";directorySearch=undefined;
  ($("folderSearch") as HTMLInputElement).value="";
  syncHistory();
  run(async()=>{await draw();if(history[historyIndex]===entry)$("scroll").scrollTop=entry.top;});
 }
-function navigate(b:string,m="",files=false){
- if(b===brand&&m===model&&files===media)return;
+function navigate(b:string,m="",files=false,filters?:MediaFilters){
+ const entry={brand:b,model:m,media:files,offset:0,top:0,filters};
+ if(b===brand&&m===model&&files===media&&filters===mediaFilters){
+  if(directorySearch)openLocation(entry);return;
+ }
  saveLocation();history.splice(historyIndex+1);
- const entry={brand:b,model:m,media:files,offset:0,top:0};
  history.push(entry);historyIndex=history.length-1;openLocation(entry);
 }
 function stepHistory(delta:number){const next=historyIndex+delta;if(next<0||next>=history.length)return;saveLocation();historyIndex=next;openLocation(history[next]);}
 function applyView(){
  const box=$("cards");box.dataset.layout=view.layout;box.dataset.size=view.size;
  ($("sort") as HTMLSelectElement).value=view.sort;
+ ($("groupByLetter") as HTMLInputElement).checked=view.groupByLetter;
  document.querySelectorAll<HTMLInputElement>("#viewMenu input[type=radio]").forEach(i=>i.checked=view[i.name as "layout"|"size"]===i.value);
 }
 function saveView(){try{localStorage.setItem(preferenceKey,JSON.stringify(view));}catch{} applyView();}
@@ -101,9 +109,49 @@ function cardText(name:string,detail:string){
  const text=el("div","","card-text");text.append(el("strong",name),el("small",detail));return text;
 }
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+function directoryBucket(name:string){
+ const first=brandKey(name).charAt(0).toUpperCase();
+ return /^[0-9A-Z]$/.test(first)?first:"#";
+}
+function jumpToGroup(letters:string[]){
+ const dialog=$("jumpDialog") as HTMLDialogElement;
+ const buttons=letters.map(letter=>{
+  const button=el("button",letter);
+  button.onclick=()=>{
+   dialog.close();
+   const target=document.getElementById("bucket-"+letter);
+   target?.querySelector("button")?.focus({preventScroll:true});
+   target?.scrollIntoView({block:"start"});
+  };
+  return button;
+ });
+ $("jumpLinks").replaceChildren(...buttons);
+ dialog.showModal();
+}
+function directoryCards<T>(entries:T[], nameOf:(entry:T)=>string, makeCard:(entry:T)=>HTMLElement){
+ const content=document.createDocumentFragment();
+ if(!view.groupByLetter){for(const entry of entries)content.append(makeCard(entry));return content;}
+ const groups=new Map<string,T[]>();
+ for(const entry of entries){
+  const letter=directoryBucket(nameOf(entry));
+  const group=groups.get(letter);
+  if(group)group.push(entry);else groups.set(letter,[entry]);
+ }
+ const letters=[...groups.keys()].sort((a,b)=>a==="#"?1:b==="#"?-1:a.localeCompare(b,"en"));
+ for(const letter of letters){
+  const group=el("div","","directory-group");group.id="bucket-"+letter;
+  group.setAttribute("role","group");group.setAttribute("aria-label",letter);
+  const header=el("h2","","directory-letter"),button=el("button",letter);
+  button.setAttribute("aria-label",letter+" · 跳转分组");button.setAttribute("aria-haspopup","dialog");
+  button.onclick=()=>jumpToGroup(letters);header.append(button);
+  const grid=el("div","","directory-grid");
+  for(const entry of groups.get(letter)!)grid.append(makeCard(entry));
+  group.append(header,grid);content.append(group);
+ }
+ return content;
+}
 function directoryNames(cover:Record<string,Cover>){
- const q=value("folderSearch").trim().toLocaleLowerCase();
- const names=(brand?(folders[brand]||[]):Object.keys(folders)).filter(n=>n.toLocaleLowerCase().includes(q));
+ const names=brand?[...(folders[brand]||[])]:Object.keys(folders);
  const count=(n:string)=>brand?(cover[n]?.count||0):folders[n].length;
  return names.sort((a,b)=>{
   const name=collator.compare(a,b);
@@ -130,22 +178,48 @@ $("zoomArea").onlostpointercapture=()=>pan=null;
 click("zoomFit",()=>zoom(1));click("zoomIn",()=>zoom(scale*1.4));click("zoomOut",()=>zoom(scale/1.4));
 async function preview(p:string){previewPath=p;scale=1;dx=dy=0;position();const d=$("preview") as HTMLDialogElement;($("big") as HTMLImageElement).removeAttribute("src");$("caption").textContent=p.split("\\").pop()!;if(!d.open)d.showModal();
  const src=await rpc("thumb",{path:p,large:true});if(previewPath===p&&src)($("big") as HTMLImageElement).src=src;}
+function drawDirectoryMatches(box:HTMLElement,filter:DirectorySearch){
+ resetThumbs();
+ box.className="directories"+(filter.target==="model"?" matches":"")+(view.groupByLetter?" grouped":"");
+ const matches=(text:string,query:string)=>brandKey(query).split(/\s+/).every(word=>brandKey(text).includes(word));
+ const entries=Object.entries(folders).filter(([name])=>matches(name,filter.brand))
+  .flatMap(([name,models])=>filter.target==="brand"?[{brand:name,model:""}]:
+    models.filter(model=>matches(model,filter.model)).map(model=>({brand:name,model})));
+ const direction=view.sort==="name_desc"?-1:1;
+ entries.sort((a,b)=>direction*collator.compare(a.model||a.brand,b.model||b.brand)||collator.compare(a.brand,b.brand));
+ box.replaceChildren(directoryCards(entries,entry=>entry.model||entry.brand,entry=>{
+  const name=entry.model||entry.brand,card=el("button","","card");
+  card.title=entry.model?entry.brand+" / "+entry.model:name;
+  card.onclick=()=>navigate(entry.brand,entry.model,!!entry.model);
+  const art=el("div",entry.brand.slice(0,2).toUpperCase(),"art"),logo=logos.get(brandKey(entry.brand));
+  if(logo)addMark(art,entry.brand,logo.file);
+  card.append(art,cardText(name,entry.model?entry.brand:folders[entry.brand].length+" 个车型目录"));
+  return card;
+ }));
+ $("stats").textContent=entries.length+(filter.target==="model"?" 个车型":" 个品牌");
+ $("empty").hidden=entries.length>0;$("empty").textContent="没有匹配的目录。";buttons();
+}
 async function draw(){
- const rev=++version;$("heading").textContent=model||brand||(media?"全部媒体":"品牌");
- $("folderSearch").hidden=media;($("folderSearch") as HTMLInputElement).placeholder=brand?"查找车型":"查找品牌";$("brandCrumb").hidden=!brand;$("brandCrumb").textContent=brand;$("modelCrumb").textContent=model;
- $("rename").hidden=!brand;$("filters").hidden=!media;$("showMedia").hidden=!!model;$("showMedia").textContent=media?"查看目录":"查看全部媒体";$("pager").hidden=!media;
- const box=$("cards");const fragment=document.createDocumentFragment();
- const query=media?{brand,model,offset,...Object.fromEntries(["search","kind","after","before","place"].map(k=>[k,value(k)])),sort:view.sort}:{brand};
+ const rev=++version;
+ $("heading").textContent=directorySearch?(directorySearch.target==="model"?"车型搜索结果":"品牌搜索结果"):
+  mediaFilters?"媒体搜索结果":model||brand||(media?"全部媒体":"品牌");
+ $("brandCrumb").hidden=!brand;$("brandCrumb").textContent=brand;$("modelCrumb").textContent=model;
+ $("rename").hidden=!brand||!!directorySearch;$("pager").hidden=!media||!!directorySearch;
+ const box=$("cards");
+ if(directorySearch){drawDirectoryMatches(box,directorySearch);return;}
+ const fragment=document.createDocumentFragment();
+ const query=media?{brand,model,offset,...mediaFilters,sort:view.sort}:{brand};
  const [result,covers]=await Promise.all([
   state?.root?rpc("query",query):{total:0,bytes:0,videos:0,items:[]},
   state?.root&&brand&&!media?rpc("covers",{brand}):{} as Record<string,Cover>
  ]);if(rev!==version)return;
  total=result.total;items=media?result.items:[];if(media&&offset>0&&offset>=total){offset=Math.max(0,Math.floor((total-1)/120)*120);return draw();}
- resetThumbs();box.className=media?"media":"";
+ resetThumbs();box.className=media?"media":"directories";
+ box.classList.toggle("grouped",!media&&view.groupByLetter);
  if(media)items.forEach((r,i)=>{const card=el("button","","card");card.dataset.path=r.path;card.title=r.path+"\n"+(r.place||"地点未知");card.onclick=e=>selection(i,e);card.ondblclick=()=>run(()=>preview(r.path));
  const thumb=el("div",r.kind==="video"?"▷":"▧","photo");thumb.dataset.path=r.path;card.append(thumb,cardText(r.name,r.date+" · "+(r.place||r.model)));fragment.append(card);observer.observe(thumb);});
- else for(const name of directoryNames(covers)){
- const card=el("button","","card");card.onclick=()=>brand?navigate(brand,name,true):navigate(name);
+ else fragment.append(directoryCards(directoryNames(covers),name=>name,name=>{
+ const card=el("button","","card");card.title=name;card.onclick=()=>brand?navigate(brand,name,true):navigate(name);
  if(brand){
   const dest=brand+"\\"+name;draggable(card,dest);drop(card,dest);card.oncontextmenu=e=>contextMenu(e,dest);
   const cover=covers[name];const thumb=el("div","\uE8B7","photo cover glyph");
@@ -153,7 +227,8 @@ async function draw(){
   card.append(thumb,cardText(name,cover?cover.count+" 个文件":"空目录"));
  }
  else{const art=el("div",name.slice(0,2).toUpperCase(),"art");const logo=logos.get(brandKey(name));if(logo)addMark(art,name,logo.file);
- card.append(art,cardText(name,folders[name].length+" 个车型目录"));}fragment.append(card);}
+ card.append(art,cardText(name,folders[name].length+" 个车型目录"));}
+ return card; }));
  box.replaceChildren(fragment);$("empty").hidden=!!box.childElementCount;$("empty").textContent=!state?.root?"选择归档根目录，开始浏览。":media?"当前条件下没有媒体。":"尚无分类目录。";
  $("stats").textContent=(brand?"":Object.keys(folders).length+" 个品牌 · ")+(total-result.videos)+" 张照片 · "+result.videos+" 个视频 · "+bytes(result.bytes);
  $("page").textContent=(total?Math.floor(offset/120)+1:0)+" / "+Math.ceil(total/120);($("prev") as HTMLButtonElement).disabled=offset===0;($("next") as HTMLButtonElement).disabled=offset+120>=total;buttons();
@@ -195,17 +270,64 @@ async function settings(){
 let polling=false;async function tick(){if(polling)return;polling=true;try{state=await rpc("state");$("status").textContent=state.status;
  const k=state.root+"|"+state.revision+"|"+state.status;if(seen!==k){seen=k;await reload();}}finally{polling=false;}}
 click("root",async()=>{if(await rpc("root")){history=[{brand:"",model:"",media:false,offset:0,top:0}];historyIndex=0;openLocation(history[0]);clip=null;seen="";await tick();}});click("settings",settings);
-click("home",()=>navigate(""));click("brandCrumb",()=>navigate(brand));click("showMedia",()=>navigate(brand,"",!media));click("refresh",async()=>{await rpc("refresh");seen="";await tick();});
+click("home",()=>navigate(""));click("brandCrumb",()=>navigate(brand));click("refresh",async()=>{await rpc("refresh");seen="";await tick();});
 click("prev",()=>{offset=Math.max(0,offset-120);anchor=-1;return draw();});click("next",()=>{offset+=120;anchor=-1;return draw();});click("paste",paste);
 click("rename",async()=>{const input=el("input") as HTMLInputElement;input.value=model||brand;const old=model?brand+"\\"+model:brand;
  if(await dialog("重命名目录",[input])&&input.value!==(model||brand))await change(async()=>{await rpc("rename",{path:old,name:input.value});if(model)model=input.value;else brand=input.value;});});
 click("closePreview",()=>($("preview") as HTMLDialogElement).close());click("openFile",()=>rpc("open",{path:previewPath}));
 document.querySelectorAll<HTMLElement>("[data-act]").forEach(n=>n.onclick=()=>run(()=>action(n.dataset.act as Command)));
-$("folderSearch").oninput=()=>run(draw);let timer=0;for(const id of ["search","kind","before","after","place"])$(id).oninput=()=>{clearTimeout(timer);timer=window.setTimeout(()=>{offset=0;selected.clear();anchor=-1;run(draw);},150);};
+function setDirectorySearch(filter:DirectorySearch|undefined){
+ directorySearch=filter;
+ selected.clear();anchor=-1;active="";
+ $("scroll").scrollTop=0;run(draw);
+}
+$("folderSearch").oninput=()=>{
+ const model=value("folderSearch").trim();
+ setDirectorySearch(model?{target:"model",brand:"",model}:undefined);
+};
+const advance=$("advancedDialog") as HTMLDialogElement;
+function syncSearchFields(){
+ const target=value("searchTarget");
+ $("modelField").hidden=target==="brand";
+ $("scopeField").hidden=target!=="media";
+ document.querySelectorAll<HTMLElement>(".media-field").forEach(field=>field.hidden=target!=="media");
+}
+$("searchTarget").onchange=syncSearchFields;
+click("advancedSearch",()=>{
+ const target=directorySearch?.target||"media";
+ ($("searchTarget") as HTMLSelectElement).value=target;
+ for(const field of mediaFields)($(field) as HTMLInputElement).value=mediaFilters?.[field]||"";
+ if(directorySearch){
+  ($("brandText") as HTMLInputElement).value=directorySearch.brand;
+  ($("modelText") as HTMLInputElement).value=directorySearch.model;
+ }
+ ($("searchScope") as HTMLSelectElement).value=brand?"current":"all";
+ syncSearchFields();
+ advance.returnValue="cancel";advance.showModal();
+});
+advance.addEventListener("close",()=>{
+ if(advance.returnValue==="cancel"||!advance.returnValue)return;
+ const quick=$("folderSearch") as HTMLInputElement;
+ if(advance.returnValue==="clear"){
+  quick.value="";
+  if(mediaFilters)navigate(brand,model,true);
+  else setDirectorySearch(undefined);
+  return;
+ }
+ const target=value("searchTarget") as "media"|"brand"|"model";
+ const filters=Object.fromEntries(mediaFields.map(field=>[field,value(field).trim()]).filter(([,term])=>term)) as MediaFilters;
+ if(target==="media"){
+  const scoped=value("searchScope")==="current";
+  navigate(scoped?brand:"",scoped?model:"",true,Object.keys(filters).length?filters:undefined);
+ }else{
+  quick.value=target==="model"?(filters.modelText||""):"";
+  setDirectorySearch({target,brand:filters.brandText||"",model:quick.value});
+ }
+});
 for(const ext of "jpg jpeg heic heif dng png webp mp4 mov m4v avi mkv wmv webm mts m2ts 3gp".split(" "))($("kind") as HTMLSelectElement).add(new Option(ext.toUpperCase(),"."+ext));
 document.addEventListener("keydown",e=>{
  if(e.altKey&&(e.key==="ArrowLeft"||e.key==="ArrowRight")&&!document.querySelector("dialog[open]")){e.preventDefault();stepHistory(e.key==="ArrowLeft"?-1:1);return;}
- if(document.querySelector("dialog[open]")||!media||working||/INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName))return;
+ if(document.querySelector("dialog[open]")||!media||directorySearch||working||/INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName))return;
  const k=e.key.toLowerCase();if(e.ctrlKey&&k==="a"){selected=new Set(items.map(x=>x.path));buttons();}
  else if(e.ctrlKey&&k==="c")run(()=>action("copy"));else if(e.ctrlKey&&k==="x")run(()=>action("move"));else if(e.ctrlKey&&k==="v")run(paste);else if(k==="delete")run(()=>action("recycle"));else if((k==="enter"||k===" ")&&active)run(()=>preview(active));
  else if(k.startsWith("arrow")&&items.length){const cols=getComputedStyle($("cards")).gridTemplateColumns.split(" ").length;const delta:Record<string,number>={arrowleft:-1,arrowright:1,arrowup:-cols,arrowdown:cols};
@@ -215,6 +337,10 @@ click("back",()=>stepHistory(-1));click("forward",()=>stepHistory(1));syncHistor
 function showView(open:boolean){$("viewMenu").hidden=!open;$("view").setAttribute("aria-expanded",String(open));}
 click("view",()=>showView($("viewMenu").hidden));
 $("viewMenu").onchange=e=>{
+ if(e.target===$("groupByLetter")){
+  view.groupByLetter=(e.target as HTMLInputElement).checked;saveView();
+  if(!media||directorySearch){$("scroll").scrollTop=0;run(draw);}return;
+ }
  const field=e.target as HTMLInputElement;if(field.name==="layout"||field.name==="size"){view[field.name]=field.value;saveView();}
  else if(field.id==="sort"){view.sort=field.value;offset=0;saveView();run(draw);}
 };

@@ -29,8 +29,8 @@
   <Grid x:Name="TopBar" Height="40" ColumnSpacing="8">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="102,0,0,0">
-    <DropDownButton x:Name="ModeButton" Height="36" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="选择AI识别强度">
-     <TextBlock x:Name="ModeLabel" Text="Minimal"/>
+    <DropDownButton x:Name="ModeButton" Height="{StaticResource ToolbarControlHeight}" MinHeight="0" FontSize="{StaticResource ToolbarLabelSize}" Padding="10,6" BorderThickness="0" Background="Transparent" ToolTipService.ToolTip="选择AI识别强度">
+     <TextBlock x:Name="ModeLabel" Text="Minimal" FontSize="{StaticResource ToolbarLabelSize}" VerticalAlignment="Center"/>
      <DropDownButton.Flyout><Flyout x:Name="ModeFlyout" Opening="ModeFlyout_Opening"><StackPanel Width="320" Spacing="8">
       <TextBlock x:Name="ModePopupTitle" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
       <TextBlock x:Name="ModeModelText" FontSize="12" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
@@ -41,18 +41,18 @@
       <HyperlinkButton Content="厂商与模型设置" Click="ModeSettings_Click" HorizontalAlignment="Center"/>
      </StackPanel></Flyout></DropDownButton.Flyout>
     </DropDownButton>
-    <ToggleSwitch x:Name="UploadMultipleToggle" MinWidth="44" OffContent="单图" OnContent="多图" Toggled="UploadMultiple_Changed" AutomationProperties.Name="多张上传" ToolTipService.ToolTip="多张上传：上传本组全部框选；无框选时上传当前预览。关闭时仅上传当前预览或其框选。所有分组共用并自动记忆。"/>
-    <ComboBox x:Name="PaneBox" Width="80" SelectedIndex="1" Visibility="Collapsed" SelectionChanged="Pane_Changed"><ComboBoxItem Content="分组"/><ComboBoxItem Content="照片"/><ComboBoxItem Content="复核"/></ComboBox>
+    <ToggleSwitch x:Name="UploadMultipleToggle" MinWidth="44" MinHeight="0" Height="{StaticResource ToolbarControlHeight}" FontSize="{StaticResource ToolbarLabelSize}" VerticalAlignment="Center" OffContent="单图" OnContent="多图" Toggled="UploadMultiple_Changed" AutomationProperties.Name="多张上传" ToolTipService.ToolTip="多张上传：上传本组全部框选；无框选时上传当前预览。关闭时仅上传当前预览或其框选。所有分组共用并自动记忆。"/>
+    <ComboBox x:Name="PaneBox" Width="80" MinHeight="0" Height="{StaticResource ToolbarControlHeight}" FontSize="{StaticResource ToolbarLabelSize}" SelectedIndex="1" Visibility="Collapsed" SelectionChanged="Pane_Changed"><ComboBoxItem Content="分组"/><ComboBoxItem Content="照片"/><ComboBoxItem Content="复核"/></ComboBox>
    </StackPanel>
    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-    <Button x:Name="ImportGroupButton" Height="36" MinHeight="0" Style="{StaticResource QuietButtonStyle}" Click="ImportGroup_Click" AutomationProperties.Name="导入一组" ToolTipService.ToolTip="导入一组"><StackPanel Orientation="Horizontal" Spacing="6"><SymbolIcon Symbol="Add"/><TextBlock x:Name="ImportGroupLabel" Text="导入一组" FontSize="12"/></StackPanel></Button>
-    <Button x:Name="BatchImportButton" Height="36" MinHeight="0" Style="{StaticResource QuietButtonStyle}" Click="ImportBatch_Click" AutomationProperties.Name="批量导入" ToolTipService.ToolTip="批量导入"><StackPanel Orientation="Horizontal" Spacing="6"><SymbolIcon Symbol="OpenFile"/><TextBlock x:Name="BatchImportLabel" Text="批量导入" FontSize="12"/></StackPanel></Button>
-    <Button x:Name="ToolboxButton" Height="36" MinHeight="0" Style="{StaticResource QuietButtonStyle}" ToolTipService.ToolTip="工具箱" AutomationProperties.Name="工具箱">
-     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"><ContentPresenter x:Name="ToolboxIcon" VerticalAlignment="Center"/><TextBlock x:Name="ToolboxLabel" Text="工具箱" FontSize="12" VerticalAlignment="Center"/></StackPanel>
+    <Button x:Name="ImportGroupButton" Height="{StaticResource ToolbarControlHeight}" FontSize="{StaticResource ToolbarLabelSize}" MinHeight="0" Style="{StaticResource QuietButtonStyle}" Click="ImportGroup_Click" AutomationProperties.Name="导入一组" ToolTipService.ToolTip="导入一组"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE710;" FontSize="{StaticResource ToolbarIconSize}" VerticalAlignment="Center"/><TextBlock x:Name="ImportGroupLabel" Text="导入一组" FontSize="{StaticResource ToolbarLabelSize}"/></StackPanel></Button>
+    <Button x:Name="BatchImportButton" Height="{StaticResource ToolbarControlHeight}" FontSize="{StaticResource ToolbarLabelSize}" MinHeight="0" Style="{StaticResource QuietButtonStyle}" Click="ImportBatch_Click" AutomationProperties.Name="批量导入" ToolTipService.ToolTip="批量导入"><StackPanel Orientation="Horizontal" Spacing="6"><Viewbox Width="{StaticResource ToolbarIconSize}" Height="{StaticResource ToolbarIconSize}" VerticalAlignment="Center"><SymbolIcon Symbol="OpenFile"/></Viewbox><TextBlock x:Name="BatchImportLabel" Text="批量导入" FontSize="{StaticResource ToolbarLabelSize}"/></StackPanel></Button>
+    <Button x:Name="ToolboxButton" Height="{StaticResource ToolbarControlHeight}" FontSize="{StaticResource ToolbarLabelSize}" MinHeight="0" Style="{StaticResource QuietButtonStyle}" ToolTipService.ToolTip="工具箱" AutomationProperties.Name="工具箱">
+     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"><ContentPresenter x:Name="ToolboxIcon" VerticalAlignment="Center"/><TextBlock x:Name="ToolboxLabel" Text="工具箱" FontSize="{StaticResource ToolbarLabelSize}" VerticalAlignment="Center"/></StackPanel>
      <Button.Flyout><MenuFlyout><MenuFlyoutItem x:Name="DuplicateCheckerMenuItem" Text="重复文件检查" Click="OpenDuplicateChecker_Click"/></MenuFlyout></Button.Flyout>
     </Button>
-    <Button x:Name="MoreButton" Height="36" MinHeight="0" Padding="0" Width="36" Style="{StaticResource QuietButtonStyle}" ToolTipService.ToolTip="更多命令">
-     <SymbolIcon Symbol="More"/>
+    <Button x:Name="MoreButton" Height="{StaticResource ToolbarControlHeight}" FontSize="{StaticResource ToolbarLabelSize}" MinHeight="0" Padding="0" Width="36" Style="{StaticResource QuietButtonStyle}" ToolTipService.ToolTip="更多命令">
+     <FontIcon Glyph="&#xE712;" FontSize="{StaticResource ToolbarIconSize}" VerticalAlignment="Center"/>
      <Button.Flyout><MenuFlyout>
       <MenuFlyoutItem Icon="Setting" Text="设置" Click="Settings_Click"/>
       <MenuFlyoutItem Icon="Edit" Text="命名学习" Click="Rules_Click"/>
@@ -70,7 +70,17 @@
   </Grid>
   <InfoBar x:Name="ArchiveDuplicateBar" Grid.Row="2" Severity="Warning" IsClosable="False" Title="归档发现相同内容">
    <StackPanel Spacing="5">
-    <TextBlock x:Name="ArchiveDuplicateDetails" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+    <Grid ColumnSpacing="10">
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+     <StackPanel Spacing="3">
+      <Image x:Name="ArchiveDuplicateSourceImage" Width="118" Height="68" HorizontalAlignment="Left" Stretch="Uniform"/>
+      <TextBlock x:Name="ArchiveDuplicateSourceName" MaxWidth="220" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"/>
+     </StackPanel>
+     <StackPanel Grid.Column="1" Spacing="3">
+      <Image x:Name="ArchiveDuplicateExistingImage" Width="118" Height="68" HorizontalAlignment="Left" Stretch="Uniform"/>
+      <TextBlock x:Name="ArchiveDuplicateExistingName" MaxWidth="220" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"/>
+     </StackPanel>
+    </Grid>
     <StackPanel Orientation="Horizontal" Spacing="6">
      <Button Content="仍移动" Tag="Move" Click="ArchiveDuplicateDecision_Click"/>
      <Button Content="回收待移动文件" Tag="Recycle" Click="ArchiveDuplicateDecision_Click"/>
@@ -193,6 +203,7 @@
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
            <Button Padding="7" Click="ChooseRoot_Click" IsEnabled="{x:Bind VM.SelectedEditable,Mode=OneWay}" AutomationProperties.Name="更改归档根目录" ToolTipService.ToolTip="更改归档根目录"><FontIcon Glyph="&#xE838;" FontSize="15"/></Button>
            <Button x:Name="OpenBrandButton" Padding="7" Click="OpenBrand_Click" IsEnabled="False" AutomationProperties.Name="打开品牌目录" ToolTipService.ToolTip="打开品牌目录"><FontIcon Glyph="&#xE8A7;" FontSize="15"/></Button>
+           <Button x:Name="OpenModelButton" Padding="7" Click="OpenModel_Click" IsEnabled="False" AutomationProperties.Name="打开车型目录" ToolTipService.ToolTip="打开车型目录"><FontIcon Glyph="&#xE838;" FontSize="15"/></Button>
           </StackPanel>
          </Grid>
         </Border>
