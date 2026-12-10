@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 static class PortableDataTests
 {
     private static void Check(bool condition,string message="Portable data assertion failed") { if(!condition) throw new Exception(message); }
+    private static string GalleryPath(string directory)=>Path.Combine(directory,"gallery","view.json");
+
     public static void Register(Action<string,Func<Task>> test)
     {
         test("Portable: Program direct launch and root launcher resolve the same Data",()=>
@@ -23,6 +25,45 @@ static class PortableDataTests
             var store=new StateStore(source);store.Save(state);store.SaveJob(new() { GroupId=state.Groups[0].Id,Status="Interrupted",Entries=[new() { Source=original,Destination=Path.Combine(originals,"archive.jpg") }] });
             SqliteConnection.ClearAllPools();var sourceHash=SHA256.HashData(File.ReadAllBytes(Path.Combine(source,"cararchive.db")));await PortableData.ImportAsync(source,destination);
             var loaded=new StateStore(destination).Load();Check(loaded.Groups.Single().Photos.Single().Path==original);Check(loaded.Assets.Single().ThumbnailPath==Path.Combine(destination,"cache","thumb.jpg"));Check(new StateStore(destination).Jobs().Count==1);Check(File.ReadAllBytes(Path.Combine(destination,"gemini-key.bin")).SequenceEqual(new byte[]{1,2,3}));Check(!Directory.GetFiles(destination,"*backup*",SearchOption.AllDirectories).Any());Check(!Directory.GetFiles(destination,"*pre-naming*",SearchOption.AllDirectories).Any());Check(SHA256.HashData(File.ReadAllBytes(Path.Combine(source,"cararchive.db"))).SequenceEqual(sourceHash));Check(File.ReadAllText(original)=="original");Check(loaded.WorkspaceId==state.WorkspaceId);
+        });
+        test("Portable: import retains gallery preferences and excludes cached catalog data",async ()=>
+        {
+            var source=Area();
+            var path=GalleryPath(source);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            new StateStore(source).Save(new WorkspaceState());
+            var preferences=new GalleryViewPreferences("list","small","old",true,"phase",-1);
+            File.WriteAllText(path,System.Text.Json.JsonSerializer.Serialize(preferences,StateStore.Json));
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!,"cache.json"),"[]");
+            foreach (var import in new Func<string,string,CancellationToken,Task>[]{PortableData.ImportConfigurationAsync,PortableData.ImportAsync})
+            {
+                var destination=Area();
+                await import(source,destination,default);
+                Check(GalleryViewPreferences.Load(GalleryPath(destination))==preferences);
+                Check(Directory.GetFiles(Path.GetDirectoryName(GalleryPath(destination))!).Length==1);
+            }
+
+            File.Delete(path);
+            var legacy=Directory.CreateDirectory(Path.Combine(source,"webview","EBWebView","Default","Local Storage","leveldb")).FullName;
+            var key=System.Text.Encoding.UTF8.GetBytes("_https://gallery.cararchive.invalid\0\u0001cararchive-gallery-view");
+            var value=System.Text.Encoding.UTF8.GetBytes("\u0001{\"layout\":\"list\",\"size\":\"large\",\"sort\":\"name_desc\",\"groupByLetter\":true}");
+            using (var writer=new BinaryWriter(File.Create(Path.Combine(legacy,"000003.log"))))
+            {
+                writer.Write(0u);
+                writer.Write((ushort)(15+key.Length+value.Length));
+                writer.Write((byte)1);
+                writer.Write(1ul);
+                writer.Write(1u);
+                writer.Write((byte)1);
+                writer.Write((byte)key.Length);
+                writer.Write(key);
+                writer.Write((byte)value.Length);
+                writer.Write(value);
+            }
+            var migrated=Area();
+            await PortableData.ImportConfigurationAsync(source,migrated);
+            Check(GalleryViewPreferences.Load(GalleryPath(migrated))==new GalleryViewPreferences("list","large","name_desc",true));
+            Check(!Directory.Exists(Path.Combine(migrated,"webview")));
         });
         test("Portable: trailing directory separators preserve cache rebasing and source locks",async ()=>
         {

@@ -63,7 +63,7 @@ public static class NamingGuideStore
         {
             var entries=p.Sources.Where(guide.Index.Paths.ContainsKey).Select(path=>guide.Index.Paths[path]).ToList();
             var example=entries[0];var exampleName=NamingGuideEngine.Generate(new() { Brand=example.Brand,Series=example.Family,Variant=example.Model,Generation=example.Generation,Code=example.RawCode,Phase=example.Phase,Package=example.Package,ProductionYears=example.ProductionYears },state,guide).Name;
-            ruleRows.Add([p.Id,p.Brand,p.Family,p.Model,p.Generation,p.Style,"完整名称去品牌","已确认时去重补齐",p.Votes.ToString(),p.Resolution,
+            ruleRows.Add([p.Id,p.Brand,p.Family.Length==0?"*（品牌）":p.Family,p.Model,p.Generation,p.Style,"完整名称去品牌","已确认时去重补齐",p.Votes.ToString(),p.Resolution,
                 string.Join(" | ",entries.SelectMany(e=>e.Aliases).Distinct(StringComparer.OrdinalIgnoreCase)),string.Join(" | ",p.Sources),
                 string.Join(" | ",entries.Select(e=>e.Warning).Where(x=>x.Length>0).Distinct()),p.Brand.Equals("Porsche",StringComparison.OrdinalIgnoreCase) && p.Family=="911"?"现代改款使用.2":p.PhaseWord+" / Late",exampleName]);
         }
@@ -76,7 +76,9 @@ public static class NamingGuideStore
         }
         var notes=new StringBuilder("# 本地命名指南\n\n指南仅在本机运行，不上传至 Gemini。现有目录不自动重命名。\n\n");
         notes.AppendLine($"扫描目录：{guide.SourceRoot}\n分类目录：{guide.Inventory.Count}\n规则：{guide.Profiles.Count}\n生成时间：{guide.CreatedAt:O}\n");
-        notes.AppendLine("统一：完整营销名称或完整型号（去品牌，保留已确认车型、套件、特别版，不拼接 Body）＋括号后缀。历史简称和品牌前缀不替换完整名称。\n括号按品牌／车系／型号指南选择代次、代号或年代；未收录车系默认代次，缺失不猜测。套件已确认且完整名称未包含时去重补齐。\n奔驰（含AMG/Maybach）、宝马、奥迪去驱动标记4MATIC、xDrive、quattro；保留Sport Quattro固有车名。\n911：996/997/991/992中改前为基础代号，中改后为.2，不再另加Facelift；其他早期代号保留，不强行追加.2。\n补充要求优先于历史格式；Phantom 使用 VII/VIII，其他现代劳斯莱斯用现代代次，其他老车用年份范围。\n命名指南.csv 为规则表；命名扫描清单.csv 覆盖每个实际目录；naming-guide.json 为运行数据（可备份编辑，重新扫描会重新生成）。\n");
+        notes.AppendLine("统一：完整营销名称或完整型号（去品牌，保留已确认车型、套件、特别版，不拼接 Body）＋括号后缀。历史简称和品牌前缀不替换完整名称。\n括号按型号／车系／品牌指南选择代次、代号或年代。品牌缺省仅在至少三个车系各有两个以上实存目录且格式一致时建立，其余未收录车系使用默认代次，缺失不猜测。套件已确认且完整名称未包含时去重补齐。\n奔驰（含AMG/Maybach）、宝马、奥迪去驱动标记4MATIC、xDrive、quattro；保留Sport Quattro固有车名。\n911：996/997/991/992中改前为基础代号，中改后为.2，不再另加Facelift；其他早期代号保留，不强行追加.2。\n补充要求优先于历史格式；Phantom 使用 VII/VIII，其他现代劳斯莱斯用现代代次，其他老车用年份范围。\n命名指南.csv 为规则表；命名扫描清单.csv 覆盖每个实际目录；naming-guide.json 为运行数据（可备份编辑，重新扫描会重新生成）。\n");
+        notes.AppendLine("记名样本与实存目录提炼的用词：BMW 数字车系保留 M Performance 车型的车系前缀，M Sport Package 简写为 M Sport；丰田 Crown 警车使用 Police Car；Fiat 500C 和 Ferrari 512 BB 等保留完整固有名称，去除重复分类词；Porsche Taycan 与 Mercedes EQE/EQS SUV 避免重复车系和车身；奔驰保留具体车型数字，Maybach GLS 600 保留空格；Ford Mustang 的不同车型归入同一车系。\n");
+        notes.AppendLine("Audi 车型资料表：A4L、A8L、Q2L、Q5L 仍归基础车系；S/RS/SQ 按实际车系分列，燃油 S6 归 A6，TTS 与 TT RS 归 TT。A6、S6 e-tron 独立。代号栏沿用目录中的 B/C/D 代号或序数代次；中改栏使用 Facelift／序数＋Facelift，目录中的代次不当作改款序数。年份采用确认区间，只有同车系、同代号、同改款与相近车身的两条已填记录一致时才补单车缺失年份。全球限量无可靠输入时留空。\n");
         foreach(var note in guide.Notes) notes.AppendLine($"## {note.Path}\n\n{note.Text}\n");
         foreach(var warning in guide.Warnings) notes.AppendLine("注意："+warning);
         WriteAtomic(Path.Combine(directory,"命名指南.csv"),Csv(ruleRows),true);

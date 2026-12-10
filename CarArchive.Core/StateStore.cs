@@ -135,7 +135,22 @@ public sealed partial class StateStore : IStateStore, IPhotoOperationStore
     public void SaveJob(ArchiveJob job)
     {
         var json=JsonSerializer.Serialize(job,Json);
-        lock(gate) { using var db=Open(); Execute(db,null,"INSERT INTO jobs VALUES($id,$json) ON CONFLICT(id) DO UPDATE SET json=$json",json,job.Id); }
+        lock (gate)
+        {
+            using var db=Open();
+            const string save="INSERT INTO jobs VALUES($id,$json) ON CONFLICT(id) DO UPDATE SET json=$json";
+            if (job.Status!="Completed" || job.CatalogWrite is not {} write ||
+                !job.CreatedDirectories.Contains(Path.Combine(write.Root,write.Brand,write.Row.Folder),StringComparer.OrdinalIgnoreCase))
+            {
+                Execute(db,null,save,json,job.Id);
+                return;
+            }
+            using var transaction=db.BeginTransaction();
+            EnsureBrandCatalogWrites(db,transaction);
+            Execute(db,transaction,save,json,job.Id);
+            Execute(db,transaction,"INSERT OR IGNORE INTO brand_catalog_writes VALUES($id,$json)",JsonSerializer.Serialize(write,Json),job.Id);
+            transaction.Commit();
+        }
     }
     private static void Execute(SqliteConnection db,SqliteTransaction? transaction,string sql,string json,string? id=null,int index=0)
     {

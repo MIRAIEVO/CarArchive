@@ -4,6 +4,7 @@ using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using ArchiveBrowser;
+using CarArchive.Core;
 using CarArchive.Services;
 using CarArchive.ViewModels;
 using Microsoft.UI.Xaml;
@@ -32,7 +33,13 @@ public sealed partial class MainWindow
                 var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
                 var type=assembly.GetType("ArchiveBrowser.GalleryView",true)!;
                 gallery=(FrameworkElement)Activator.CreateInstance(type)!;GalleryHost.Children.Add(gallery);
-                type.GetMethod("Initialize")!.Invoke(gallery,[Classifier.VM.State.Settings.ArchiveRoot,WinRT.Interop.WindowNative.GetWindowHandle(this),AppContext.BaseDirectory]);
+                var root=Classifier.VM.State.Settings.ArchiveRoot;
+                var handle=WinRT.Interop.WindowNative.GetWindowHandle(this);
+                if (type.GetMethod("InitializeCatalog") is {} initializeCatalog)
+                    initializeCatalog.Invoke(gallery,[root,handle,AppContext.BaseDirectory,
+                        new Func<string,string,IReadOnlyList<BrandModelRow>>(Classifier.VM.ArchivedBrandRows),
+                        Path.Combine(MainViewModel.DataDirectory,"gallery")]);
+                else type.GetMethod("Initialize")!.Invoke(gallery,[root,handle,AppContext.BaseDirectory]);
             }else gallery.GetType().GetMethod("Refresh")!.Invoke(gallery,null);
             AppTitleBar.Background=((Panel)gallery).Background;
             RootFrame.Visibility=Visibility.Collapsed;GalleryHost.Visibility=Visibility.Visible;UpdateWorkspaceButton(true);

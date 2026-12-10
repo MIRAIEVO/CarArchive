@@ -94,6 +94,7 @@ public sealed class CarIdentity
     public string Phase { get; set; } = "";
     public string Package { get; set; } = "";
     public string ProductionYears { get; set; } = "";
+    public string WorldwideLimit { get; set; } = "";
     [JsonIgnore] public string NamingKey => "naming-v3|" + string.Join("|", new[] { Brand, Series, NamingText.FullModel(this), NamingText.Generation(Generation), Code, NamingText.Phase(Phase), Package, ProductionYears }.Select(s => s.Trim().ToLowerInvariant()));
     public string Key => string.Join("|", new[] { Brand, Series, Variant, Body, Generation, Code, Phase, Package }.Select(s => s.Trim().ToLowerInvariant()));
     public CarIdentity Clone() => (CarIdentity)MemberwiseClone();
@@ -270,6 +271,7 @@ public sealed class ArchiveJob
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public List<MoveEntry> Entries { get; set; } = [];
     public List<string> CreatedDirectories {get;set;}=[];
+    public BrandCatalogWrite? CatalogWrite { get; set; }
 }
 
 public interface IStateStore

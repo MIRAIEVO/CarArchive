@@ -28,8 +28,8 @@ public sealed partial class MainPage
             判定采用疑罪从无：当图中足以辨别车型的可见外观与目标版本完全吻合、没有任何矛盾，且没有能复现该外观的官方选装或外观套件时，判定「通过」，即使尾标未拍到或无法读出。仅在照片确实可见非原厂改装痕迹、配件冲突等依据时，才考虑第三方改装；不要因理论上可以改装而降级。
             可见特征与目标有明确冲突时，判定「不通过」。照片缺少有区分力的角度、关键细节不可辨，或其他版本确有外观完全相同的官方套件而无法从图中区分时，判定「证据不足」，可分别报告车系和具体版本的结果。
             若为特别版或高阶版本，还须报告厂商公布的限量台数，并说明全球、地区或分批口径及来源。确认非限量时说明非限量；找不到可信台数时说明未公布或无法核实，不猜测。
-            无论上述结论为何，本次回复最后都必须交付一个独立、可直接粘贴的完整 JSON 对象，重建实际拍到的车辆记录。不要输出空对象、只列修改项、仅复核候选、请求确认或询问是否需要完整字段。结合图片及可靠资料，填入所有可核实的具体信息，包括原候选遗漏的细节；错误字段直接改正。所有字段都要出现且值为字符串：Brand、Series、Variant、Body、OfficialName、Generation、Code、Phase、Package、ProductionYears。仅确实未知的单个字段留空。Variant 写从车系开始的完整英文营销型号；无法区分配置时仍填写能确认的完整车系。ProductionYears 填所识别改款阶段的起止年份（含改款前阶段），格式 YYYY-YYYY；阶段或起止年份不确定则留空。
-            """+"\n"+IdentityFieldContract.Instructions;
+            无论上述结论为何，本次回复最后都必须交付一个独立、可直接粘贴的完整 JSON 对象，重建实际拍到的车辆记录。不要输出空对象、只列修改项、仅复核候选、请求确认或询问是否需要完整字段。结合图片及可靠资料，填入所有可核实的具体信息，包括原候选遗漏的细节；错误字段直接改正。所有字段都要出现且值为字符串：Brand、Series、Variant、Body、OfficialName、Generation、Code、Phase、Package、ProductionYears、WorldwideLimit。仅确实未知的单个字段留空。Variant 写从车系开始的完整英文营销型号；无法区分配置时仍填写能确认的完整车系。ProductionYears 填所识别改款阶段的起止年份（含改款前阶段），格式 YYYY-YYYY，仍在生产时使用 YYYY-，仅一年的车型可用 YYYY。WorldwideLimit 只填厂商可核实的全球限量总台数，写数字字符串，例如 "125"。地区配额、分批数量、非限量或无法核实时留空。
+            """+"\n"+IdentityFieldContract.IdentificationInstructions;
 
     private void CopyVerificationPrompt_Click(object sender,RoutedEventArgs e)
     {

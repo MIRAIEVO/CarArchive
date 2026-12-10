@@ -44,7 +44,7 @@ public sealed partial class MainPage
         VM.PhotoUpdated+=photo=> { if(currentPhoto?.AssetId==photo.AssetId && MainImage.Source is null) ObservePreviewAsync(currentPhoto).Forget(VM); };
         PreviewKeyDown+=Commands_KeyDown;
         RefreshCommandHints();InitializeContextMenus();InitializeMergeTracking();InitializeThumbnailSelectionTracking();InitializeActionPalette();
-        _=PrepareIndependentPhotosAsync();_ = WarmClipboardAsync();
+        _=PrepareIndependentPhotosAsync();_ = WarmClipboardAsync();_ = VM.RetryBrandCatalogWritesAsync();
         App.MainWindow!.Closed += (_, _) => { categoryClosed=true;categoryCancellation?.Cancel();previewCancellation?.Cancel();FlushEditor();VM.Close();CrashJournal.Current?.Complete(); };
         RenderSelection();
         _ = InitializeNamingGuideAsync();
@@ -115,7 +115,7 @@ public sealed partial class MainPage
     {
         if (rendering || displayed is null || !displayed.Editable) return;
         var oldIdentity=displayed.Confirmed.NamingKey;
-        displayed.Confirmed = new() { Brand=BrandEdit.Text.Trim(), Series=SeriesEdit.Text.Trim(), Variant=VariantEdit.Text.Trim(), Body=BodyEdit.Text.Trim(), OfficialName=OfficialNameEdit.Text.Trim(), Generation=GenerationEdit.Text.Trim(), Code=CodeEdit.Text.Trim(), Phase=PhaseEdit.Text.Trim(), Package=PackageEdit.Text.Trim(),ProductionYears=YearsEdit.Text.Trim() };
+        displayed.Confirmed = new() { Brand=BrandEdit.Text.Trim(), Series=SeriesEdit.Text.Trim(), Variant=VariantEdit.Text.Trim(), Body=BodyEdit.Text.Trim(), OfficialName=OfficialNameEdit.Text.Trim(), Generation=GenerationEdit.Text.Trim(), Code=CodeEdit.Text.Trim(), Phase=PhaseEdit.Text.Trim(), Package=PackageEdit.Text.Trim(),ProductionYears=YearsEdit.Text.Trim(),WorldwideLimit=WorldwideLimitEdit.Text.Trim() };
         if(oldIdentity!=displayed.Confirmed.NamingKey && displayed.Verification is not null) { displayed.VerificationHistory.Add(displayed.Verification);displayed.Verification=null; }
         // Archive text is committed exclusively by native UserInput handlers or explicit category selection.
         // A focus/selection transition must not write programmatically loaded or stale text back to the group.
@@ -131,6 +131,7 @@ public sealed partial class MainPage
             BrandEdit.Text=car.Brand; SeriesEdit.Text=car.Series; VariantEdit.Text=car.Variant; BodyEdit.Text=car.Body;OfficialNameEdit.Text=car.OfficialName;
             GenerationEdit.Text=car.Generation; CodeEdit.Text=car.Code; PhaseEdit.Text=car.Phase; PackageEdit.Text=car.Package;
             YearsEdit.Text=car.ProductionYears;
+            WorldwideLimitEdit.Text=car.WorldwideLimit;
             FolderEdit.Text=displayed?.FolderName ?? ""; TargetBrandEdit.Text=displayed?.TargetBrand ?? ""; RuleText.Text=displayed?.AppliedRule ?? "";
             ToolTipService.SetToolTip(RuleText,RuleText.Text);
             RootText.Text = VM.State.Settings.ArchiveRoot.Length > 0 ? VM.State.Settings.ArchiveRoot : "尚未选择归档根目录";
@@ -559,6 +560,7 @@ public sealed partial class MainPage
             var failure=groups.FirstOrDefault(group=>group.LastError.Length>0);
             if(failure is not null)VM.Status+=" · "+failure.LastError;
         }
+        if (completed.Length>0) await VM.ReportPendingBrandCatalogWritesAsync();
     }
     private async Task FinishArchiveMaintenanceAsync(string root,PhotoGroup[] completed)
     {
@@ -590,35 +592,69 @@ public sealed partial class MainPage
         if(!categoryClosed && version==archiveGuideRefresh)await RefreshCategoryCatalogAsync(true);
     }
     private void Undo_Click(object sender,RoutedEventArgs e)=>ExecuteCommand("undoArchive",sender,e);
-    private TaskCompletionSource<ArchiveDuplicateChoice>? archiveDuplicateDecision;
+    private ContentDialog? archiveDuplicateDialog;
     private async Task<ArchiveDuplicateChoice> ConfirmArchiveDuplicateAsync(PhotoGroup group,ArchiveDuplicate duplicate,CancellationToken ct)
     {
+        while (!categoryClosed && ModalOpen()) await Task.Delay(70,ct);
         ct.ThrowIfCancellationRequested();
-        var decision=new TaskCompletionSource<ArchiveDuplicateChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
-        archiveDuplicateDecision=decision;
-        ArchiveDuplicateBar.Title="归档发现相同内容 · "+group.Title;
-        ArchiveDuplicateSourceName.Text="待移动 · "+Path.GetFileName(duplicate.Source);
-        ArchiveDuplicateExistingName.Text="已有 · "+Path.GetFileName(duplicate.Existing);
-        ToolTipService.SetToolTip(ArchiveDuplicateSourceName,duplicate.Source);
-        ToolTipService.SetToolTip(ArchiveDuplicateExistingName,duplicate.Existing);
+        if (categoryClosed || XamlRoot is null) return ArchiveDuplicateChoice.Cancel;
+
+        CloseAllSuggestions();
+        var warning=new StackPanel { Orientation=Orientation.Horizontal, Spacing=8 };
+        warning.Children.Add(new FontIcon {Glyph="\uE7BA",FontSize=16});
+        warning.Children.Add(Paragraph("待移动文件与已有文件的内容相同。"));
+        var compare=new Grid {ColumnSpacing=14};
+        compare.ColumnDefinitions.Add(new ColumnDefinition());
+        compare.ColumnDefinitions.Add(new ColumnDefinition());
+        var source=AddSide(0,"待移动",duplicate.Source);
+        var existing=AddSide(1,"已有",duplicate.Existing);
+        var panel=new StackPanel { Spacing=12 };
+        panel.Children.Add(warning);
+        panel.Children.Add(compare);
+
+        var dialog=new ContentDialog
+        {
+            XamlRoot=XamlRoot,Title="发现重复文件 · "+group.Title,Content=panel,
+            PrimaryButtonText="仍移动",SecondaryButtonText="回收待移动文件",CloseButtonText="取消本组",
+            DefaultButton=ContentDialogButton.Close
+        };
         using var previews=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        ArchiveDuplicateBar.IsOpen=true;
-        _=ShowDuplicateThumbnailAsync(ArchiveDuplicateSourceImage,duplicate.Source,previews.Token);
-        _=ShowDuplicateThumbnailAsync(ArchiveDuplicateExistingImage,duplicate.Existing,previews.Token);
-        using var registration=ct.Register(()=>decision.TrySetCanceled(ct));
+        using var registration=ct.Register(()=>
+            DispatcherQueue.TryEnqueue(() => {if (ReferenceEquals(dialog,archiveDuplicateDialog)) dialog.Hide();}));
+        archiveDuplicateDialog=dialog;
         try
         {
-            var choice=await decision.Task;
-            if(choice==ArchiveDuplicateChoice.Cancel)VM.Tasks.Cancel(group.Id);
+            var show=dialog.ShowAsync();
+            _=ShowDuplicateThumbnailAsync(source,duplicate.Source,previews.Token);
+            _=ShowDuplicateThumbnailAsync(existing,duplicate.Existing,previews.Token);
+            var result=await show;
+            var choice=result switch
+            {
+                ContentDialogResult.Primary=>ArchiveDuplicateChoice.Move,
+                ContentDialogResult.Secondary=>ArchiveDuplicateChoice.Recycle,
+                _=>ArchiveDuplicateChoice.Cancel
+            };
+            if (choice==ArchiveDuplicateChoice.Cancel) VM.Tasks.Cancel(group.Id);
             return choice;
         }
         finally
         {
             previews.Cancel();
-            archiveDuplicateDecision=null;
-            ArchiveDuplicateBar.IsOpen=false;
-            ArchiveDuplicateSourceImage.Source=null;
-            ArchiveDuplicateExistingImage.Source=null;
+            archiveDuplicateDialog=null;
+        }
+
+        Image AddSide(int column,string label,string path)
+        {
+            var image=new Image {Height=100,Stretch=Microsoft.UI.Xaml.Media.Stretch.Uniform};
+            var side=new StackPanel {Spacing=5};
+            side.Children.Add(Paragraph(label));
+            side.Children.Add(image);
+            var name=new TextBlock {Text=Path.GetFileName(path),TextTrimming=TextTrimming.CharacterEllipsis,MaxLines=2,TextWrapping=TextWrapping.Wrap};
+            ToolTipService.SetToolTip(name,path);
+            side.Children.Add(name);
+            Grid.SetColumn(side,column);
+            compare.Children.Add(side);
+            return image;
         }
     }
     private async Task ShowDuplicateThumbnailAsync(Image image,string path,CancellationToken ct)
@@ -636,11 +672,7 @@ public sealed partial class MainPage
         catch (OperationCanceledException) { }
         catch (Exception error) { CrashJournal.Fault("Archive.Duplicate.Thumbnail",error); }
     }
-    private void ArchiveDuplicateDecision_Click(object sender,RoutedEventArgs args)
-    {
-        if(sender is Button {Tag:string value} && Enum.TryParse<ArchiveDuplicateChoice>(value,out var choice))
-            archiveDuplicateDecision?.TrySetResult(choice);
-    }
+    private async void RetryBrandCatalog_Click(object sender,RoutedEventArgs e) => await VM.RetryBrandCatalogWritesAsync(true);
     private Task<ContentDialogResult> DialogAsync(string title,object content,string? primary=null,string? secondary=null,string close="关闭")
         => new ContentDialog { XamlRoot=XamlRoot,Title=title,Content=content,PrimaryButtonText=primary??"",SecondaryButtonText=secondary??"",CloseButtonText=close,DefaultButton=ContentDialogButton.Close }.ShowAsync().AsTask();
     private async void Queue_Click(object sender,RoutedEventArgs e)

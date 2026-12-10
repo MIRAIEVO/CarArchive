@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CarArchive.Core;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -22,7 +23,12 @@ public sealed class GalleryView : Grid,IDisposable
     record Preferences(string Root="",int CacheMiB=4096,string Pair="");
     Preferences prefs=new();
     Catalog? catalog;FileJobs jobs=null!;ThumbnailCache cache=null!;
-    CancellationTokenSource? indexing;Task scan=Task.CompletedTask;
+    BrandCatalogCache modelCatalogCache=null!;
+    string viewSettingsPath="";
+    GalleryViewPreferences? viewPreferences;
+    readonly SemaphoreSlim viewWrites=new(1);
+    Func<string,string,IReadOnlyList<BrandModelRow>>? archivedRows;
+    CancellationTokenSource? indexing,modelSearch;Task scan=Task.CompletedTask;
     nint hwnd;string paired="",root="";bool disposed;
     string Settings=>Path.Combine(data,"preferences.json");
     public GalleryView()
@@ -45,10 +51,17 @@ public sealed class GalleryView : Grid,IDisposable
         if(web.CoreWebView2 is {} core)
             core.Profile.PreferredColorScheme=dark?CoreWebView2PreferredColorScheme.Dark:CoreWebView2PreferredColorScheme.Light;
     }
-    public async void Initialize(string initialRoot,nint handle,string classifierProgram)
+    public void Initialize(string initialRoot,nint handle,string classifierProgram) =>
+        InitializeCatalog(initialRoot,handle,classifierProgram,null,null);
+
+    public async void InitializeCatalog(string initialRoot,nint handle,string classifierProgram,
+        Func<string,string,IReadOnlyList<BrandModelRow>>? history,string? modelCacheDirectory)
     {
         try{
             hwnd=handle;Directory.CreateDirectory(data);
+            archivedRows=history;modelCatalogCache=new(modelCacheDirectory??data);
+            viewSettingsPath=Path.Combine(modelCacheDirectory??data,"view.json");
+            viewPreferences=await Task.Run(()=>GalleryViewPreferences.Load(viewSettingsPath));
             if(File.Exists(Settings))prefs=JsonSerializer.Deserialize<Preferences>(await File.ReadAllTextAsync(Settings))??new();
             paired=classifierProgram.Length>0?classifierProgram:prefs.Pair;
             if(paired.Length==0){var bundled=Path.GetFullPath(Path.Combine(Install,"../../../Program"));if(File.Exists(Path.Combine(bundled,"CarArchive.exe")))paired=bundled;}
@@ -90,7 +103,18 @@ public sealed class GalleryView : Grid,IDisposable
     static string[] Paths(JsonElement a)=>a.TryGetProperty("paths",out var p)?p.Deserialize<string[]>()??[]:[];
     async Task<object?> Handle(string cmd,JsonElement a){
         var ct=lifetime.Token;
-        if(cmd=="state")return new{root,paired,limit=prefs.CacheMiB,status=catalog?.Status??"请选择归档根目录",revision=catalog?.Revision??0};
+        if(cmd=="state")return new{root,paired,limit=prefs.CacheMiB,status=catalog?.Status??"请选择归档根目录",revision=catalog?.Revision??0,view=viewPreferences};
+        if(cmd=="saveView"){
+            var value=(a.Deserialize<GalleryViewPreferences>(StateStore.Json)??new()).Normalize();
+            await viewWrites.WaitAsync(ct);
+            try
+            {
+                await Task.Run(()=>LibraryPaths.WriteJson(viewSettingsPath,value),ct);
+                viewPreferences=value;
+            }
+            finally {viewWrites.Release();}
+            return value;
+        }
         if(cmd=="pair"){
             var dir=await Pick();if(dir==null)return null;
             var program=Directory.Exists(Path.Combine(dir,"Program"))?Path.Combine(dir,"Program"):dir;
@@ -106,6 +130,20 @@ public sealed class GalleryView : Grid,IDisposable
         switch(cmd){
             case "folders":return await Task.Run(c.Folders,ct);
             case "covers":return await Task.Run(()=>c.Covers(S(a,"brand")),ct);
+            case "modelSearch":return await SearchModelsAsync(c,library,S(a,"brand"),S(a,"model"),S(a,"withinBrand"),ct);
+            case "brandCatalog":
+                var requestedBrand=S(a,"brand");
+                var previous=archivedRows?.Invoke(library,requestedBrand)??[];
+                return await LoadBrandCatalogAsync(library,requestedBrand,previous,ct);
+            case "brandCatalogRevision":
+                return await Task.Run(()=>BrandWorkbook.Revision(
+                    BrandWorkbook.SourcePath(LibraryPaths.Resolve(library,S(a,"brand"),1,1))),ct);
+            case "editBrandCatalog":
+                using (await RootWriter.EnterAsync(library,ct))
+                {
+                    if (library!=root) throw new IOException("图库已切换，请重新选择。");
+                    return await Task.Run(()=>EditBrandCatalog(library,a),ct);
+                }
             case "query":return await Task.Run(()=>c.Query(a),ct);
             case "thumb":return await Task.Run(()=>cache.Read(Media(library,S(a,"path")),a.TryGetProperty("large",out var big)&&big.GetBoolean(),ct),ct);
             case "open":Process.Start(new ProcessStartInfo(Media(library,S(a,"path"))){UseShellExecute=true});return null;
@@ -123,7 +161,21 @@ public sealed class GalleryView : Grid,IDisposable
                     var src=LibraryPaths.Resolve(library,S(a,"path"),1,2);var dest=LibraryPaths.Child(Path.GetDirectoryName(src)!,S(a,"name"));
                     if(!Directory.Exists(src)||Directory.Exists(dest)||File.Exists(dest))throw new IOException("原目录不存在或新名称已被使用。");
                     var before=Directory.EnumerateFiles(src,"*",new EnumerationOptions{RecurseSubdirectories=true,AttributesToSkip=FileAttributes.ReparsePoint}).Where(LibraryPaths.Media).ToArray();
-                    Directory.Move(src,dest);foreach(var path in before)c.Relocate(path,Path.Combine(dest,Path.GetRelativePath(src,path)),false);return null;
+                    var owner=Path.GetDirectoryName(src)!;
+                    var modelDirectory=!owner.Equals(library,StringComparison.OrdinalIgnoreCase);
+                    if (modelDirectory) BrandWorkbook.CheckRename(owner,Path.GetFileName(src),Path.GetFileName(dest));
+                    Directory.Move(src,dest);
+                    try
+                    {
+                        if (modelDirectory) BrandWorkbook.Rename(owner,Path.GetFileName(src),Path.GetFileName(dest));
+                    }
+                    catch
+                    {
+                        Directory.Move(dest,src);
+                        throw;
+                    }
+                    foreach(var path in before)c.Relocate(path,Path.Combine(dest,Path.GetRelativePath(src,path)),false);
+                    return null;
                 }
                 Job job;
                 if(cmd is "resume" or "rollback"){job=jobs.Pending(library).Single(j=>j.Id==S(a,"id"));}
@@ -165,6 +217,104 @@ public sealed class GalleryView : Grid,IDisposable
             },ct);
         }finally{if(!disposed&&indexing==null)StartScan();writes.Release();}
     }
+    private async Task<object> SearchModelsAsync(Catalog catalog,string library,string brandText,string modelText,string withinBrand,CancellationToken ct)
+    {
+        modelSearch?.Cancel();
+        using var request=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        modelSearch=request;
+        try
+        {
+            return await Task.Run(()=>
+            {
+                var token=request.Token;
+                var brandWords=Words(brandText);
+                var modelWords=Words(modelText);
+                var folders=catalog.Folders();
+                var scope=withinBrand.Length>0?withinBrand:
+                    folders.Keys.FirstOrDefault(name=>name.Equals(brandText,StringComparison.OrdinalIgnoreCase))??"";
+                var brands=folders
+                    .Where(item=>scope.Length>0?item.Key.Equals(scope,StringComparison.OrdinalIgnoreCase):Matches(item.Key,brandWords))
+                    .Select(item=>(Brand:item.Key,Models:item.Value.Where(model=>Matches(model,modelWords)).ToArray()))
+                    .Where(item=>item.Models.Length>0).ToArray();
+                var batches=new object[brands.Length][];
+                var unreadable=0;
+                Parallel.For(0,brands.Length,new ParallelOptions {MaxDegreeOfParallelism=4,CancellationToken=token},i=>
+                {
+                    var (brand,names)=brands[i];
+                    var directory=LibraryPaths.Resolve(library,brand,1,1);
+                    var known=new Dictionary<string,BrandModelRow>(StringComparer.OrdinalIgnoreCase);
+                    try
+                    {
+                        foreach (var row in BrandWorkbook.Read(BrandWorkbook.SourcePath(directory)).Rows)
+                            known.TryAdd(row.Folder,row);
+                    }
+                    catch (Exception error)
+                    {
+                        Interlocked.Increment(ref unreadable);
+                        CrashJournal.Fault("Gallery.CatalogSearch",error);
+                    }
+                    if (names.Any(name=>!known.ContainsKey(name)))
+                        foreach (var row in BrandWorkbook.GuideRows(brand)) known.TryAdd(row.Folder,row);
+                    var covers=catalog.Covers(brand);
+                    batches[i]=names.Select(name=>(object)new {brand,name,
+                        row=known.GetValueOrDefault(name)??BrandWorkbook.FromFolder(brand,name),cover=covers.GetValueOrDefault(name)}).ToArray();
+                });
+                return new {models=batches.SelectMany(batch=>batch).ToArray(),unreadable};
+            },request.Token);
+        }
+        finally {if (ReferenceEquals(modelSearch,request)) modelSearch=null;}
+
+        static string[] Words(string text)=>text.Trim().Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        static bool Matches(string text,string[] words)=>words.All(word=>text.Contains(word,StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task<object> LoadBrandCatalogAsync(string library,string brand,IReadOnlyList<BrandModelRow> previous,CancellationToken ct)
+    {
+        var directory=LibraryPaths.Resolve(library,brand,1,1);
+        var path=BrandWorkbook.SourcePath(directory);
+        var snapshot=new BrandCatalogSnapshot("",[]);
+        try
+        {
+            using var lease=await RootWriter.EnterAsync(library,ct);
+            var current=catalog;
+            var (sync,refreshIndex)=await Task.Run(()=>
+            {
+                snapshot=BrandWorkbook.Read(path,modelCatalogCache);
+                var result=BrandWorkbook.Synchronize(directory,Candidates,modelCatalogCache,ct);
+                return (result,result.FoldersChanged && current?.MatchesModelFolders(brand,result.Folders)==false);
+            },ct);
+            if (refreshIndex && library==root) Refresh();
+            return new {revision=sync.Snapshot.Revision,rows=sync.Snapshot.Rows,folders=sync.Folders,warning=""};
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            return new {revision=snapshot.Revision,rows=snapshot.Rows,folders=(string[]?)null,
+                warning="车型资料未同步："+error.Message};
+        }
+
+        IEnumerable<BrandModelRow> Candidates()
+        {
+            return previous.Concat(BrandWorkbook.GuideRows(brand)).GroupBy(row=>row.Folder,StringComparer.OrdinalIgnoreCase)
+                .Select(group=>
+                {
+                    var data=group.ToArray();
+                    string Known(Func<BrandModelRow,string> field)=>data.Select(field).FirstOrDefault(value=>!string.IsNullOrWhiteSpace(value))??"";
+                    return new BrandModelRow(group.Key,Known(row=>row.Series),Known(row=>row.Code),
+                        Known(row=>row.Phase),Known(row=>row.Years),Known(row=>row.WorldwideLimit));
+                });
+        }
+    }
+
+    private static object EditBrandCatalog(string library,JsonElement args)
+    {
+        var brand=S(args,"brand");
+        var folder=S(args,"folder");
+        var model=LibraryPaths.Resolve(library,Path.Combine(LibraryPaths.Child("",brand),LibraryPaths.Child("",folder)),2,2);
+        if (!Directory.Exists(model)) throw new DirectoryNotFoundException("车型目录已移走或不存在，请刷新。");
+        var catalog=BrandWorkbook.Edit(Path.GetDirectoryName(model)!,Path.GetFileName(model),S(args,"column"),S(args,"previous"),S(args,"value"));
+        return new {revision=catalog.Revision,rows=catalog.Rows};
+    }
+
     static string Media(string library,string path){var p=LibraryPaths.Resolve(library,path,3,3);if(!LibraryPaths.Media(p))throw new IOException("不支持的媒体类型。");return p;}
     public void Dispose(){disposed=true;lifetime.Cancel();indexing?.Cancel();web.Close();}
 }

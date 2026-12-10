@@ -115,12 +115,12 @@ static class NamingTests
             Check(NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Silver Spirit",Variant="Silver Spirit",Generation="1st",ProductionYears="1980–1989" },new()).Name=="Silver Spirit (1980-1989)");
             var result=NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Silver Spirit",Variant="Silver Spirit",Generation="1st" },new());Check(result.Name=="Silver Spirit" && result.Warnings.Count>0);return Task.CompletedTask;
         });
-        test("Naming: full package vocabulary is preserved and appended at most once",()=> {
-            var state=new WorkspaceState();var guide=Build(Area(),state,("BMW","640i Gran Coupe M-Sport (F06)",new() { Brand="BMW",Series="6 Series",Variant="640i Gran Coupe",Package="M Sport Package",Code="F06",Generation="3rd" }));
+        test("Naming: BMW M Sport wording follows the catalog and is appended at most once",()=> {
+            var state=new WorkspaceState();var guide=Build(Area(),state,("BMW","6 Series 640i Gran Coupe M Sport (F06)",new() { Brand="BMW",Series="6 Series",Variant="640i Gran Coupe",Package="M Sport Package",Code="F06",Generation="3rd" }));
             var car=new CarIdentity { Brand="BMW",Series="6 Series",Variant="640i Gran Coupe",Package="M Sport Package",Code="F06",Generation="3rd" };
-            var result=NamingGuideEngine.Generate(car,state,guide);Check(result.Name=="640i Gran Coupe M Sport Package (F06)",result.Name);
+            var result=NamingGuideEngine.Generate(car,state,guide);Check(result.Name=="6 Series 640i Gran Coupe M Sport (F06)",result.Name);
             car.Variant="640i Gran Coupe M Sport Package";Check(NamingGuideEngine.Generate(car,state,guide).Name==result.Name);
-            car.Variant="640i Gran Coupe M-Sport";Check(NamingGuideEngine.Generate(car,state,guide).Name=="640i Gran Coupe M-Sport (F06)");return Task.CompletedTask;
+            car.Variant="640i Gran Coupe M Sport";Check(NamingGuideEngine.Generate(car,state,guide).Name==result.Name);return Task.CompletedTask;
         });
         test("Naming: combined suffix retains known generation without inventing a missing code or an unnamed model",()=> {
             var guide=new NamingGuide { Profiles=[new() { Brand="Example",Family="Model",Style="{generation}, {code} {phase}" }] };

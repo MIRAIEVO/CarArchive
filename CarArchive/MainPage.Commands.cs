@@ -13,7 +13,7 @@ public sealed partial class MainPage
     private static int CurrentModifiers()=>((GetKeyState(17)&0x8000)!=0?1:0)|((GetKeyState(18)&0x8000)!=0?2:0)|((GetKeyState(16)&0x8000)!=0?4:0);
     private static bool DescendantOf(DependencyObject? node,DependencyObject ancestor)
     { for(;node is not null;node=VisualTreeHelper.GetParent(node)) if(ReferenceEquals(node,ancestor)) return true;return false; }
-    private bool ModalOpen()=>pasteIdentityOpen || XamlRoot is not null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p=>p.Child is { } child && VisualChild<ContentDialog>(child) is not null);
+    private bool ModalOpen()=>archiveDuplicateDialog is not null || pasteIdentityOpen || XamlRoot is not null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(p=>p.Child is { } child && VisualChild<ContentDialog>(child) is not null);
     private bool TextEditing()=>FocusManager.GetFocusedElement(XamlRoot) is DependencyObject focused && (focused is TextBox or PasswordBox or RichEditBox || AncestorInput(focused));
     private static bool AncestorInput(DependencyObject node)
     { for(var p=VisualTreeHelper.GetParent(node);p is not null;p=VisualTreeHelper.GetParent(p)) if(p is TextBox or PasswordBox or RichEditBox) return true;return false; }

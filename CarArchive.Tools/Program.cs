@@ -45,7 +45,7 @@ if(args is ["refresh-shipped",var archiveRoot,var sourceData,var resources]) {
  NamingGuideStore.WriteAtomic(Path.Combine(resources,"命名输入推演.csv"),Csv(probes),true);
  NamingGuideStore.WriteAtomic(Path.Combine(resources,"命名差异与待复核.csv"),Csv(review),true);
  NamingGuideStore.WriteAtomic(Path.Combine(resources,"命名学习覆盖.json"),JsonSerializer.Serialize(new{
-    Version="2.0.1",Brands=portable.Inventory.Select(e=>e.Brand).Distinct().Count(),Folders=actual,FamilyProfiles=portable.Profiles.Count,
+    Version="2.1",Brands=portable.Inventory.Select(e=>e.Brand).Distinct().Count(),Folders=actual,FamilyProfiles=portable.Profiles.Count(profile=>profile.Family.Length>0),BrandProfiles=portable.Profiles.Count(profile=>profile.Family.Length==0),
     SupplementFiles=noteCount,Probes=probes.Count-1,ExactProbeMatches=probes.Count-review.Count,DifferencesForReview=review.Count-1,
     IdentityMatched=portable.Inventory.Count(e=>e.HasIdentity),RememberNameClicks=source.NamingClicks.Count,
     EditedNameClicks=source.NamingClicks.Count(item=>!string.Equals(item.AutomaticName,item.FinalName,StringComparison.Ordinal)),

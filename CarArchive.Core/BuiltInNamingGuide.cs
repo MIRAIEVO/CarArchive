@@ -73,6 +73,24 @@ internal static class NamingPolicies
     ];
     public static NamingBrandPolicy? For(string brand,NamingGuide guide)
         => guide.BrandPolicies.FirstOrDefault(p=>CanonicalBrand(p.Brand)==CanonicalBrand(brand));
+    public static string SampleSpelling(string model,string brand,string family)
+    {
+        var key=NamingText.PolicyBrand(brand);
+        const RegexOptions options=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
+        if (key=="bmw") model=Regex.Replace(model,@"\bM Sport Package\b","M Sport",options);
+        if (key=="toyota" && family.Equals("Crown",StringComparison.OrdinalIgnoreCase))
+            model=Regex.Replace(model,@"\bPatrol Car\b","Police Car",options);
+        if (key=="ferrari") model=Regex.Replace(model,@"^Berlinetta Boxer\s+(?=(?:365 GT4 BB|512 BBi?)\b)","",options);
+        if (key=="mercedes" && family.EndsWith("-Class",StringComparison.OrdinalIgnoreCase))
+        {
+            var baseName=family[..^6];
+            model=Regex.Replace(model,@"^"+Regex.Escape(family)+@"\s+"+Regex.Escape(baseName)+@"(?=$|\s+(?:AMG Line|Coupe|SUV)\b)",family,options);
+            if (CanonicalBrand(brand)=="mercedes maybach" && family.Equals("GLS-Class",StringComparison.OrdinalIgnoreCase))
+                model=Regex.Replace(model,@"\bGLS\s*600\b","GLS 600",options);
+        }
+        return model;
+    }
+
     public static string Model(string model,string family,NamingBrandPolicy? policy)
     {
         if(policy?.ModelConvention=="AMG")

@@ -12,6 +12,7 @@ internal static class NamingFamily
             "lexus"=>@"^(CT|IS|ES|GS|LS|HS|SC|RC|LC|LBX|UX|NX|RX|GX|LX|LM|RZ)(?=\b|\d)",
             "bentley"=>@"^(Continental (?:GT|GTC)|(?:Continental )?Flying Spur|Bentayga|Mulsanne|Arnage|Brooklands|Azure)\b",
             "toyota"=>@"^(?:GR )?(Corolla|Crown|Yaris|Supra|86|Land Cruiser|Alphard|Vellfire|Prius|Camry|Sienta|Hiace|Voxy|Noah)\b",
+            "ford"=>@"^(Mustang Mach-E|Mustang|Bronco Sport|Bronco|Focus|Fiesta|Explorer|Escape|F-150|Ranger)\b",
             "honda"=>@"^(Civic|Accord|Fit|Jazz|Freed|Odyssey|Stepwgn|Vezel|CR-V|ZR-V|HR-V)\b",
             _=>""
         };

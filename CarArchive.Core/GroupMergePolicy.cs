@@ -12,7 +12,7 @@ public static class GroupMergePolicy
     private static bool HasFields(PhotoGroup group)
     {
         var car=group.Confirmed;
-        string[] fields=[car.Brand,car.Series,car.Variant,car.Body,car.Generation,car.Code,car.Phase,car.Package,car.OfficialName,car.ProductionYears,group.FolderName,group.TargetBrand];
+        string[] fields=[car.Brand,car.Series,car.Variant,car.Body,car.Generation,car.Code,car.Phase,car.Package,car.OfficialName,car.ProductionYears,car.WorldwideLimit,group.FolderName,group.TargetBrand];
         return fields.Any(value=>!string.IsNullOrWhiteSpace(value));
     }
 }

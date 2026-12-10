@@ -25,7 +25,7 @@
   </ResourceDictionary>
  </Page.Resources>
  <Grid Padding="12,0,12,10" RowSpacing="6">
-  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <Grid x:Name="TopBar" Height="40" ColumnSpacing="8">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="102,0,0,0">
@@ -57,6 +57,7 @@
       <MenuFlyoutItem Icon="Setting" Text="设置" Click="Settings_Click"/>
       <MenuFlyoutItem Icon="Edit" Text="命名学习" Click="Rules_Click"/>
       <MenuFlyoutItem Icon="Clock" Text="操作记录与恢复" Click="History_Click"/>
+      <MenuFlyoutItem Icon="Sync" Text="重试同步车型资料" Click="RetryBrandCatalog_Click"/>
       <MenuFlyoutItem Icon="Undo" Text="撤回最近操作" Click="Undo_Click"/>
      </MenuFlyout></Button.Flyout>
     </Button>
@@ -68,27 +69,7 @@
    <TextBlock Grid.Column="1" Text="{x:Bind VM.Status,Mode=OneWay}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
    <InfoBar x:Name="Notice" IsOpen="False" Visibility="Collapsed"/>
   </Grid>
-  <InfoBar x:Name="ArchiveDuplicateBar" Grid.Row="2" Severity="Warning" IsClosable="False" Title="归档发现相同内容">
-   <StackPanel Spacing="5">
-    <Grid ColumnSpacing="10">
-     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-     <StackPanel Spacing="3">
-      <Image x:Name="ArchiveDuplicateSourceImage" Width="118" Height="68" HorizontalAlignment="Left" Stretch="Uniform"/>
-      <TextBlock x:Name="ArchiveDuplicateSourceName" MaxWidth="220" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"/>
-     </StackPanel>
-     <StackPanel Grid.Column="1" Spacing="3">
-      <Image x:Name="ArchiveDuplicateExistingImage" Width="118" Height="68" HorizontalAlignment="Left" Stretch="Uniform"/>
-      <TextBlock x:Name="ArchiveDuplicateExistingName" MaxWidth="220" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"/>
-     </StackPanel>
-    </Grid>
-    <StackPanel Orientation="Horizontal" Spacing="6">
-     <Button Content="仍移动" Tag="Move" Click="ArchiveDuplicateDecision_Click"/>
-     <Button Content="回收待移动文件" Tag="Recycle" Click="ArchiveDuplicateDecision_Click"/>
-     <Button Content="取消本组" Tag="Cancel" Click="ArchiveDuplicateDecision_Click"/>
-    </StackPanel>
-   </StackPanel>
-  </InfoBar>
-  <Grid x:Name="BodyGrid" Grid.Row="3" ColumnSpacing="12" SizeChanged="Body_SizeChanged">
+  <Grid x:Name="BodyGrid" Grid.Row="2" ColumnSpacing="12" SizeChanged="Body_SizeChanged">
    <Grid.ColumnDefinitions><ColumnDefinition x:Name="QueueColumn" Width="210"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="EditorColumn" Width="350"/></Grid.ColumnDefinitions>
    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition x:Name="NarrowRow" Height="0"/></Grid.RowDefinitions>
    <Grid x:Name="QueuePane" RowSpacing="6">
@@ -159,7 +140,8 @@
          <TextBox x:Name="GenerationEdit" Grid.Row="2" Header="第几代" TextChanged="Editor_Changed"/><TextBox x:Name="CodeEdit" Grid.Row="2" Grid.Column="1" Header="代号" TextChanged="Editor_Changed"/>
          <TextBox x:Name="PhaseEdit" Grid.Row="3" Header="改款阶段" TextChanged="Editor_Changed"/><TextBox x:Name="PackageEdit" Grid.Row="3" Grid.Column="1" Header="套件 / 特别版本" TextChanged="Editor_Changed"/>
          <TextBox x:Name="OfficialNameEdit" Grid.Row="4" Grid.ColumnSpan="2" Header="官方完整营销名称" TextChanged="Editor_Changed"/>
-         <TextBox x:Name="YearsEdit" Grid.Row="5" Grid.ColumnSpan="2" Header="生产年份" PlaceholderText="对应改款阶段：YYYY-YYYY；未知留空" TextChanged="Editor_Changed"/>
+         <TextBox x:Name="YearsEdit" Grid.Row="5" Header="生产年份" PlaceholderText="如 2020-2024" TextChanged="Editor_Changed"/>
+         <TextBox x:Name="WorldwideLimitEdit" Grid.Row="5" Grid.Column="1" Header="限量" PlaceholderText="全球台数" TextChanged="Editor_Changed"/>
         </Grid>
         <StackPanel Orientation="Horizontal" Spacing="6"><Button Content="重新生成名称" Click="Generate_Click"/><Button x:Name="RestoreFolderNameButton" Content="撤回名称" Click="RestoreName_Click"/></StackPanel>
        </StackPanel>
@@ -201,9 +183,12 @@
            <TextBlock x:Name="TargetPathText" FontSize="12" TextTrimming="CharacterEllipsis"/>
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-           <Button Padding="7" Click="ChooseRoot_Click" IsEnabled="{x:Bind VM.SelectedEditable,Mode=OneWay}" AutomationProperties.Name="更改归档根目录" ToolTipService.ToolTip="更改归档根目录"><FontIcon Glyph="&#xE838;" FontSize="15"/></Button>
-           <Button x:Name="OpenBrandButton" Padding="7" Click="OpenBrand_Click" IsEnabled="False" AutomationProperties.Name="打开品牌目录" ToolTipService.ToolTip="打开品牌目录"><FontIcon Glyph="&#xE8A7;" FontSize="15"/></Button>
-           <Button x:Name="OpenModelButton" Padding="7" Click="OpenModel_Click" IsEnabled="False" AutomationProperties.Name="打开车型目录" ToolTipService.ToolTip="打开车型目录"><FontIcon Glyph="&#xE838;" FontSize="15"/></Button>
+           <StackPanel.Resources>
+            <Style TargetType="Button"><Setter Property="Width" Value="34"/><Setter Property="Height" Value="34"/><Setter Property="Padding" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+           </StackPanel.Resources>
+           <Button x:Name="ChooseArchiveRootButton" Click="ChooseRoot_Click" IsEnabled="{x:Bind VM.SelectedEditable,Mode=OneWay}" AutomationProperties.Name="更改归档根目录" ToolTipService.ToolTip="更改归档根目录"><Viewbox Width="18" Height="18"><Grid Width="24" Height="24"><Path Data="M3,8 V6 Q3,4.5 4.5,4.5 H9 L11,7 H19.5 Q21,7 21,8.5 V18 Q21,19.5 19.5,19.5 H4.5 Q3,19.5 3,18 V8 H21" Stroke="{Binding Foreground, ElementName=ChooseArchiveRootButton}" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="None"/></Grid></Viewbox></Button>
+           <Button x:Name="OpenBrandButton" Click="OpenBrand_Click" IsEnabled="False" AutomationProperties.Name="打开品牌目录" ToolTipService.ToolTip="打开品牌目录"><Viewbox Width="18" Height="18"><Grid Width="24" Height="24"><Path Data="M12,3.5 L19.5,6.7 V11 Q19.5,16.7 12,20.5 Q4.5,16.7 4.5,11 V6.7 Z M12,8.5 L15.25,11.75 L12,15 L8.75,11.75 Z" Stroke="{Binding Foreground, ElementName=OpenBrandButton}" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="None"/></Grid></Viewbox></Button>
+           <Button x:Name="OpenModelButton" Click="OpenModel_Click" IsEnabled="False" AutomationProperties.Name="打开车型目录" ToolTipService.ToolTip="打开车型目录"><Viewbox Width="18" Height="18"><Grid Width="24" Height="24"><Path Data="M5,11 L6.8,6.8 Q7.2,6 8.2,6 H15.8 Q16.8,6 17.2,6.8 L19,11 M5,11 H19 Q20.5,11 20.5,12.5 V16 Q20.5,17 19.5,17 H4.5 Q3.5,17 3.5,16 V12.5 Q3.5,11 5,11 Z M6,17 V19 M18,17 V19 M7,14 H8.5 M15.5,14 H17" Stroke="{Binding Foreground, ElementName=OpenModelButton}" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="None"/></Grid></Viewbox></Button>
           </StackPanel>
          </Grid>
         </Border>

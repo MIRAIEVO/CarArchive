@@ -15,11 +15,21 @@ public static class LocalModelSpelling
     {
         if(guide is null)return null;
         var key=Key(model);
-        var matches=guide.Index.Family(NamingText.Key(brand),family)
-            .Where(entry=>Key(entry.Model)==key)
+        var entries=guide.Index.Family(NamingText.Key(brand),family)
             .Where(entry=>generation.Length==0 || entry.Generation.Length==0 || entry.Generation==generation)
             .Where(entry=>code.Length==0 || entry.Code.Length==0 || NamingText.Key(entry.Code)==NamingText.Key(code) || NamingText.Key(entry.RawCode)==NamingText.Key(code))
-            .Select(entry=>entry.Model).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            .ToArray();
+
+        var matches=Matches(key);
+        if(matches.Length==0 && NamingText.PolicyBrand(brand)=="bmw" &&
+            Regex.IsMatch(family,@"^[1-8] Series$",RegexOptions.IgnoreCase) &&
+            Regex.IsMatch(model,@"^[1-8]\d{2}[a-z]+\b",RegexOptions.IgnoreCase))
+        {
+            matches=Matches(Key(family+" "+model));
+        }
         return matches.Length==1?matches[0]:null;
+
+        string[] Matches(string alias)=>entries.Where(entry=>Key(entry.Model)==alias)
+            .Select(entry=>entry.Model).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
     }
 }

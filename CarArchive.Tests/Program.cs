@@ -12,6 +12,170 @@ string Area() { var p=Path.Combine(temp,Guid.NewGuid().ToString("N")); Directory
 PhotoGroup Group(string path) => new() { Photos=[new() { Path=path,OriginalPath=path }],GroupConfirmed=true };
 async Task<string> Source(string area,string name="photo.jpg",string content="original photo bytes") { var p=Path.Combine(area,name); await File.WriteAllTextAsync(p,content); return p; }
 
+Test("Catalog designation follows the physical folder and falls back to confirmed fields",()=> {
+    Assert(BrandWorkbook.Designation("Mustang GT (6th Facelift)","S550")=="6th");
+    Assert(BrandWorkbook.Designation("1 Series (E87 LCI)")=="E87");
+    Assert(BrandWorkbook.Designation("911 Carrera (991.2)")=="991.2");
+    Assert(BrandWorkbook.Designation("Golf (Mk 7)")=="Mk 7");
+    Assert(BrandWorkbook.Designation("Car (1970-1977)")=="");
+    Assert(BrandWorkbook.Designation("Car (2nd_Facelift)")=="");
+    Assert(BrandWorkbook.Designation("Car",generation:"1st Generation")=="1st");
+    var owner=Area();
+    BrandWorkbook.EnsureRows(owner,[new("Mustang GT (6th)","Mustang","6th")]);
+    BrandWorkbook.Rename(owner,"Mustang GT (6th)","Mustang GT (7th)");
+    Assert(BrandWorkbook.Read(BrandWorkbook.SourcePath(owner)).Rows.Single().Code=="7th");
+    return Task.CompletedTask;
+});
+
+Test("Audi catalog follows workbook series, generation and phase conventions",()=> {
+    var cases=new (string Folder,string Series,string Code,string Phase)[]
+    {
+        ("A4L 40 TFSI (B9 Facelift)","A4","B9","Facelift"),
+        ("A8L 3.0 (D3 2nd_Facelift)","A8","D3","2nd Facelift"),
+        ("A8 (D3 1st Facelift)","A8","D3","1st Facelift"),
+        ("Q2L S-line (1st)","Q2","1st",""),
+        ("SQ5 Sportback (2nd Facelift)","SQ5","2nd","Facelift"),
+        ("RS3 Sedan (3th Facelift)","RS3","3rd","Facelift"),
+        ("RS Q3 Sportback (2nd)","RS Q3","2nd",""),
+        ("RS5 Sportback (B9)","RS5","B9",""),
+        ("A6 Avant e-tron (1st)","A6 e-tron","1st",""),
+        ("S6 Sportback e-tron (1st)","S6 e-tron","1st",""),
+        ("S6 (C8)","A6","C8",""),
+        ("S8 (D5)","S8","D5",""),
+        ("TTS Roadster (2nd Facelift)","TT","2nd","Facelift"),
+        ("TT RS Coupe (3rd)","TT","3rd",""),
+        ("Sport Quattro Concept","Concept","","")
+    };
+    foreach (var (folder,series,code,phase) in cases)
+    {
+        var row=BrandWorkbook.FromFolder("Audi",folder);
+        Assert(row.Series==series && row.Code==code && row.Phase==phase, $"{folder}: {row}");
+    }
+
+    var owner=Directory.CreateDirectory(Path.Combine(Area(),"Audi")).FullName;
+    BrandWorkbook.EnsureRows(owner,[new("Q7 (1st Facelift)","Q7","1st","Facelift","2009-2015"),
+        new("Q7 3.0T S-line (1st Facelift)","Q7","1st","Facelift","2009-2015")]);
+    var dated=BrandModelRow.FromIdentity("Q7 35 TFSI (1st Facelift)",new() {Brand="Audi",Series="Q7",Code="4L"});
+    var undated=BrandModelRow.FromIdentity("Q7 35 TFSI (2nd Facelift)",new() {Brand="Audi",Series="Q7"});
+    BrandWorkbook.EnsureRows(owner,[dated,undated]);
+    var rows=BrandWorkbook.Read(BrandWorkbook.SourcePath(owner)).Rows;
+    Assert(rows.Single(row=>row.Folder==dated.Folder).Years=="2009-2015");
+    Assert(rows.Single(row=>row.Folder==undated.Folder).Years=="");
+    return Task.CompletedTask;
+});
+
+Test("Brand workbook reconciles external rename, creation, deletion and merge",()=> {
+    var owner=Directory.CreateDirectory(Path.Combine(Area(),"Audi")).FullName;
+    string Folder(string name)=>Path.Combine(owner,name);
+    const string before="Q7 (1st Facelift)", after="Q7 S-line (1st 2nd_Facelift)", donor="A4 donor", target="A4 target", retired="History";
+    foreach (var name in new[]{before,donor,target,retired}) Directory.CreateDirectory(Folder(name));
+    File.WriteAllText(Path.Combine(Folder(donor),"media.jpg"),"image");
+    BrandWorkbook.EnsureRows(owner,[new(before,"Q7","1st","Facelift","","42 台"),
+        new(donor,"A4","B8","","","7 台"),new(target,"A4","B9","","","61 台"),new(retired,"History","1st","","","2 台")]);
+    var first=BrandWorkbook.Synchronize(owner,()=>[]);
+    Assert(first.Folders.Length==4 && !first.FoldersChanged);
+    Assert(BrandWorkbook.Synchronize(owner,()=>throw new Exception("Unchanged directory requested new rows")).Snapshot.Revision==first.Snapshot.Revision);
+
+    Directory.Move(Folder(before),Folder(after));
+    Directory.Move(Folder(retired),Path.Combine(Path.GetDirectoryName(owner)!,"Removed"));
+    File.Move(Path.Combine(Folder(donor),"media.jpg"),Path.Combine(Folder(target),"media.jpg"));
+    Directory.Delete(Folder(donor));
+    Directory.CreateDirectory(Folder("RS Q8 (1st Facelift)"));
+    var updated=BrandWorkbook.Synchronize(owner,()=>[]);
+    Assert(updated.FoldersChanged && updated.Snapshot.Rows.Count==3);
+    var preserved=updated.Snapshot.Rows.Single(row=>row.Folder==after);
+    Assert(preserved.Series=="Q7" && preserved.Code=="1st" && preserved.Phase=="2nd Facelift");
+    if (OperatingSystem.IsWindows()) Assert(preserved.WorldwideLimit=="42 台");
+    Assert(updated.Snapshot.Rows.Single(row=>row.Folder==target).WorldwideLimit=="61 台");
+    Assert(updated.Snapshot.Rows.Single(row=>row.Folder=="RS Q8 (1st Facelift)").Series=="RS Q8");
+    Assert(File.ReadAllText(Path.Combine(Folder(target),"media.jpg"))=="image");
+    using var document=DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(BrandWorkbook.SourcePath(owner),false);
+    var sheets=document.WorkbookPart!.Workbook.Sheets!.Elements<DocumentFormat.OpenXml.Spreadsheet.Sheet>();
+    var history=sheets.Single(sheet=>sheet.Name?.Value=="已移除目录");
+    var historyPage=(DocumentFormat.OpenXml.Packaging.WorksheetPart)document.WorkbookPart.GetPartById(history.Id!);
+    Assert(historyPage.Worksheet.InnerText.Contains("7 台") && historyPage.Worksheet.InnerText.Contains("2 台"));
+    return Task.CompletedTask;
+});
+
+Test("Paste and archive retain the verified worldwide production limit",()=> {
+    var car=PastedIdentity.Parse("""{"Brand":"Audi","Series":"A1","ProductionYears":"2019-2022","WorldwideLimit":125}""");
+    Assert(car.WorldwideLimit=="125");
+    var owner=Directory.CreateDirectory(Path.Combine(Area(),"Audi")).FullName;
+    const string older="Q2 (1st)";
+    const string added="A1 Limited Edition (2nd)";
+    Directory.CreateDirectory(Path.Combine(owner,older));
+    BrandWorkbook.EnsureRows(owner,[new(older)]);
+    BrandWorkbook.Edit(owner,older,"code","1st","");
+    Directory.CreateDirectory(Path.Combine(owner,added));
+    var row=BrandModelRow.FromIdentity(added,car);
+    BrandWorkbook.EnsureRows(owner,[row]);
+    BrandWorkbook.EnsureRows(owner,[new(older,"Q2","1st","Facelift","2020-","900")]);
+    var workbook=BrandWorkbook.Synchronize(owner,()=>[]).Snapshot.Rows;
+    Assert(workbook.Select(item=>item.Folder).SequenceEqual(new[]{older,added}));
+    Assert(workbook[0]==new BrandModelRow(older,"Q2"));
+    Assert(workbook[1].WorldwideLimit=="125" && workbook[1].Years=="2019-2022");
+    return Task.CompletedTask;
+});
+
+Test("Brand workbook preserves existing rows and rejects stale same-cell edits",async ()=> {
+    var owner=Area();
+    var workbook=BrandWorkbook.SourcePath(owner);
+    BrandWorkbook.EnsureRows(owner,[new("车 A","S","G80","LCI","2024-2026"),new("Car B","B")]);
+    var initial=BrandWorkbook.Read(workbook);
+    Assert(initial.Rows.Count==2 && initial.Rows[0].WorldwideLimit=="");
+    BrandWorkbook.EnsureRows(owner,[new("车 a","Should not replace"),new("Car C","C")]);
+    Assert(BrandWorkbook.Read(workbook).Rows.Single(row=>row.Folder=="车 A").Series=="S");
+    var added=BrandWorkbook.Edit(owner,"车 A","worldwideLimit","","1,000");
+    Assert(added.Rows.Single(row=>row.Folder=="车 A").WorldwideLimit=="1,000");
+    await Throws<IOException>(()=>Task.Run(()=>BrandWorkbook.Edit(owner,"车 A","worldwideLimit","","99")));
+    BrandWorkbook.Edit(owner,"车 A","years","2024-2026","2024–2027");
+    BrandWorkbook.Rename(owner,"车 A","车 01");
+    var final=BrandWorkbook.Read(workbook).Rows.Single(row=>row.Folder=="车 01");
+    Assert(final.Years=="2024–2027" && final.Code=="G80" && final.WorldwideLimit=="1,000");
+    await Throws<IOException>(()=>Task.Run(()=>BrandWorkbook.CheckRename(owner,"车 01","Car B")));
+    if(OperatingSystem.IsWindows())
+    {
+        using var locked=new FileStream(workbook,FileMode.Open,FileAccess.Read,FileShare.Read);
+        await Throws<IOException>(()=>Task.Run(()=>BrandWorkbook.Edit(owner,"车 01","code","G80","G81")));
+    }
+    Assert(BrandWorkbook.Read(workbook).Rows.Single(row=>row.Folder=="车 01").Code=="G80");
+});
+Test("Workbook cache refreshes after an external change and keeps ten brands",()=> {
+    var root=Area();var cache=new BrandCatalogCache(Area());var files=new List<string>();
+    for(var i=0;i<11;i++)
+    {
+        var owner=Directory.CreateDirectory(Path.Combine(root,"Brand "+i)).FullName;
+        BrandWorkbook.EnsureRows(owner,[new("Model","Series "+i)]);
+        files.Add(BrandWorkbook.SourcePath(owner));
+        if (i==10) _=BrandWorkbook.Read(files[0],cache);
+        _=BrandWorkbook.Read(files[i],cache);
+    }
+    Assert(cache.Get(files[0],BrandWorkbook.Revision(files[0]))?.Count==1);
+    Assert(cache.Get(files[1],BrandWorkbook.Revision(files[1])) is null);
+    var before=BrandWorkbook.Read(files[10],cache);
+    BrandWorkbook.Edit(Path.GetDirectoryName(files[10])!,"Model","series","Series 10","Changed");
+    var after=BrandWorkbook.Read(files[10],cache);
+    Assert(before.Revision!=after.Revision && after.Rows.Single().Series=="Changed");
+    return Task.CompletedTask;
+});
+Test("Archive commits a workbook write intent only for a folder created by that job",async ()=> {
+    var source=await Source(Area());
+    var root=Area();var store=new StateStore(Area());var archive=new ArchiveService(store);
+    var group=Group(source);
+    var identity=new CarIdentity {Series="A4",Code="B9",Phase="Facelift",ProductionYears="2019-2024"};
+    var job=await archive.PlanAsync(group,root,"Audi","A4 (B9 Facelift)",default,catalogIdentity:identity);
+    Assert(store.PendingBrandCatalogWrites().Count==0);
+    await archive.ExecuteAsync(job,default);
+    var pending=store.PendingBrandCatalogWrites().Single();
+    Assert(pending.JobId==job.Id && pending.Row.Code=="B9" && pending.Row.WorldwideLimit=="");
+    var directory=Path.Combine(root,"Audi");
+    BrandWorkbook.EnsureRows(directory,[pending.Row]);
+    store.CompleteBrandCatalogWrite(pending.JobId);
+    var second=Group(await Source(Area(),"another.jpg","other bytes"));
+    await archive.ExecuteAsync(await archive.PlanAsync(second,root,"Audi",pending.Row.Folder,default,catalogIdentity:new() {Code="B10"}),default);
+    Assert(store.PendingBrandCatalogWrites().Count==0 && BrandWorkbook.Read(BrandWorkbook.SourcePath(directory)).Rows.Single().Code=="B9");
+});
+
 Test("Numbered facelift uses underscore without changing generation-only facelift",()=> {
  Assert(NamingService.DefaultName(new(){Brand="Example",Series="Car",Generation="3rd",Phase="2nd Facelift"})=="Car (3rd 2nd_Facelift)");
  Assert(NamingService.DefaultName(new(){Brand="Example",Series="Car",Generation="3rd",Phase="Facelift"})=="Car (3rd Facelift)");

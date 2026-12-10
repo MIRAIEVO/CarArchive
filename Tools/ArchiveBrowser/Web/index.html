@@ -1,6 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>车影图库</title><link rel="stylesheet" href="gallery.css"></head><body>
 <header aria-label="图库工具栏">
   <div class="tools">
+    <button id="catalogEdit" title="编辑车型资料" aria-pressed="false" hidden><span class="glyph" aria-hidden="true">&#xE70F;</span><span id="catalogEditLabel">编辑模式</span></button>
     <button id="root" title="选择图库"><span class="glyph">&#xE838;</span><span class="toolbar-label">目录</span></button>
     <button id="view" title="视图" aria-haspopup="dialog" aria-expanded="false"><span class="glyph">&#xE80A;</span><span class="toolbar-label">视图</span></button>
     <button id="settings" class="glyph" aria-label="图库设置" title="图库设置">&#xE712;</button>
@@ -13,7 +14,10 @@
   <span id="status" role="status">正在打开图库…</span>
 </div>
 <div class="heading">
-  <h1 id="heading">品牌</h1>
+  <div class="heading-title">
+    <h1 id="heading">品牌</h1>
+    <div id="catalogFilter" aria-label="车型筛选" hidden><span id="catalogFilterTerms" aria-live="polite"></span><button id="clearCatalogFilter" title="退出筛选（Esc）">退出筛选</button></div>
+  </div>
   <div class="actions">
     <button id="rename" hidden>重命名目录</button>
     <input id="folderSearch" type="search" aria-label="搜索车型" placeholder="搜索车型">
@@ -45,15 +49,19 @@
  <form method="dialog">
   <h2 id="advancedTitle">高级搜索</h2>
   <div class="search-fields">
-   <label>搜索内容<select id="searchTarget"><option value="media">媒体</option><option value="model">车型目录</option><option value="brand">品牌目录</option></select></label>
-   <label>品牌<input id="brandText" type="search" placeholder="品牌名称"></label>
-   <label id="modelField">车型<input id="modelText" type="search" placeholder="车型名称"></label>
-   <label id="scopeField">范围<select id="searchScope"><option value="all">整个图库</option><option value="current">当前目录</option></select></label>
-   <label class="media-field">文件关键词<input id="search" type="search" placeholder="文件名、车型或品牌"></label>
-   <label class="media-field">文件类型<select id="kind"><option value="">全部类型</option><option value="photo">照片</option><option value="video">视频</option></select></label>
-   <label class="media-field">起始日期<input id="after" type="date"></label>
-   <label class="media-field">结束日期<input id="before" type="date"></label>
-   <label class="media-field">拍摄地点<input id="place" type="search" placeholder="国家、城市或未知"></label>
+   <label>品牌<input id="brandText" type="search" placeholder="全部品牌"></label>
+   <label>车型名称<input id="modelText" type="search" placeholder="如 A1 Sportback"></label>
+   <fieldset class="search-range"><legend>年份范围</legend>
+    <input id="firstYear" aria-label="起始年份" type="number" min="1800" max="9999" step="1" placeholder="起始年份">
+    <span aria-hidden="true">至</span>
+    <input id="lastYear" aria-label="结束年份" type="number" min="1800" max="9999" step="1" placeholder="结束年份">
+   </fieldset>
+   <label class="search-wide">是否限量<select id="limited"><option value="">全部</option><option value="yes">有限量台数</option><option value="no">未填限量台数</option></select></label>
+   <fieldset id="limitRange" class="search-range"><legend>限量台数范围</legend>
+    <input id="firstLimit" aria-label="最低限量台数" type="number" min="1" step="1" placeholder="最少">
+    <span aria-hidden="true">至</span>
+    <input id="lastLimit" aria-label="最高限量台数" type="number" min="1" step="1" placeholder="最多">
+   </fieldset>
   </div>
   <div class="dialogActions"><button value="clear" type="submit" formnovalidate>清除搜索</button><button value="cancel" type="submit" formnovalidate>取消</button><button value="ok" type="submit" class="primary">搜索</button></div>
  </form>

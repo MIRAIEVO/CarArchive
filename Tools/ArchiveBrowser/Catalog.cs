@@ -29,14 +29,25 @@ CREATE INDEX IF NOT EXISTS needs_metadata ON media(ready);");
     }
     SqliteConnection Open(){var db=new SqliteConnection(connection);db.Open();return db;}
     static void Exec(SqliteConnection db,string query){using var c=db.CreateCommand();c.CommandText=query;c.ExecuteNonQuery();}
-    public object Folders()
+    public SortedDictionary<string,List<string>> Folders()
     {
         using var db=Open();using var c=db.CreateCommand();c.CommandText="SELECT brand,model FROM folders ORDER BY brand COLLATE NOCASE,model COLLATE NOCASE";
         var groups=new SortedDictionary<string,List<string>>(StringComparer.OrdinalIgnoreCase);using var r=c.ExecuteReader();
         while(r.Read()){var b=r.GetString(0);if(!groups.TryGetValue(b,out var models))groups[b]=models=[];if(r.GetString(1)!="")models.Add(r.GetString(1));}
         return groups;
     }
-    public object Covers(string brand)
+    public bool MatchesModelFolders(string brand,IEnumerable<string> folders)
+    {
+        using var db=Open();
+        using var query=db.CreateCommand();
+        query.CommandText="SELECT model FROM folders WHERE brand=$brand AND model<>''";
+        query.Parameters.AddWithValue("$brand",brand);
+        using var reader=query.ExecuteReader();
+        var indexed=new HashSet<string>(StringComparer.Ordinal);
+        while (reader.Read()) indexed.Add(reader.GetString(0));
+        return indexed.SetEquals(folders);
+    }
+    public Dictionary<string,object> Covers(string brand)
     {
         using var db=Open();using var c=db.CreateCommand();
         c.CommandText=@"WITH ranked AS (

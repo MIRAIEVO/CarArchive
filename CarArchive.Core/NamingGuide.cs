@@ -144,6 +144,14 @@ public static partial class NamingText
         // Never replace a specific variant with a shorter official series name.
         var name=variant.Length==0?official:official.Length>variant.Length && ModelKey(official).Contains(ModelKey(variant),StringComparison.Ordinal)?official:variant;
         var series=StripBrand(car.Series,car.Brand);
+        var policy=PolicyBrand(car.Brand);
+        // A trim may separate the base series and body words already visible in the full name.
+        if (policy=="porsche" && Regex.IsMatch(series,@"^Taycan (Cross|Sport) Turismo$",RegexOptions.IgnoreCase) &&
+            name.StartsWith("Taycan ",StringComparison.OrdinalIgnoreCase) &&
+            name.Contains(series["Taycan ".Length..],StringComparison.OrdinalIgnoreCase)) series="Taycan";
+        if (policy=="mercedes" && Regex.IsMatch(series,@"^EQ[ES] SUV$",RegexOptions.IgnoreCase) &&
+            name.StartsWith(series[..3]+" ",StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(name,@"\bSUV\b",RegexOptions.IgnoreCase))
+            series=series[..3];
         if(name.Length==0) name=series;
         else if(completeSeries && series.Length>0)
         {
@@ -188,12 +196,14 @@ public static partial class NamingText
         {
             "aston martin" or "lexus" => @"^\p{L}+\d",
             "bentley" => @"^Continental GTC\b",
-            "bmw" or "alpina" => @"^(?:M?[1-8]\d{2}[a-z]+|M[2-8]|[BD][3-8])\b",
+            "bmw" => @"^(?:[1-8]\d{2}[a-z]+|M[2-8]|[BD][3-8])\b",
+            "alpina" => @"^(?:M?[1-8]\d{2}[a-z]+|M[2-8]|[BD][3-8])\b",
             "audi" => @"^(?:(?:A|S|RS|Q|SQ|RS\s*Q)\s*\dL?|TT\s*(?:RS|S)|e-tron)\b",
             "mercedes" when Key(brand) is "mercedes amg" or "amg" ||
                 Regex.IsMatch(model,@"^AMG\s+\p{L}\s*\d",RegexOptions.IgnoreCase) => @"^(?:AMG\s+)?[A-Z]{1,3}\s*\d{2,3}\b",
             _ => ""
         };
+        if(key=="fiat" && Key(series)=="500" && Regex.IsMatch(model,@"^500C\b",RegexOptions.IgnoreCase)) return true;
         if(pattern.Length==0 || !Regex.IsMatch(model,pattern,RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)) return false;
         var family=Family(brand,"",model);
         return Key(family)==Key(series) || key=="mercedes" && Key(model).StartsWith(Key(series).Split(' ')[0]+" ",StringComparison.Ordinal);

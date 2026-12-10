@@ -22,40 +22,59 @@ public sealed partial class MainPage
             var existing=Path.Combine(target,"renamed.jpg");
             File.Copy(source,existing);
             VM.State.Settings.ArchiveRoot=root;group.TargetBrand="BMW";group.FolderName="M3";RenderSelection();
-            if(!OpenBrandButton.IsEnabled || !OpenModelButton.IsEnabled || ModelDirectoryPath()!=target || YearsEdit.Header?.ToString()!="生产年份")throw new Exception("Brand action or years label");
+            if(!OpenBrandButton.IsEnabled || !OpenModelButton.IsEnabled || ModelDirectoryPath()!=target || YearsEdit.Header?.ToString()!="生产年份" || WorldwideLimitEdit.Header?.ToString()!="限量")throw new Exception("Brand action or years label");
             var otherSource=await FixtureImageAsync(Path.Combine(directory,"other.jpg"),640,480);
             await VM.ImportAsync([otherSource],true,default);await VM.BackgroundImport;
             var other=VM.Selected!;
             VM.Selected=group;RenderSelection();
             var task=ArchiveCoreAsync();
-            for(var attempt=0;attempt<150&&!ArchiveDuplicateBar.IsOpen;attempt++)await Task.Delay(25);
-            if(!ArchiveDuplicateBar.IsOpen || ModalOpen())throw new Exception("Expected a nonmodal duplicate decision");
-            for (var i=0;i<120 && (ArchiveDuplicateSourceImage.Source is null || ArchiveDuplicateExistingImage.Source is null);i++) await Task.Delay(25);
-            if (ArchiveDuplicateSourceImage.Source is null || ArchiveDuplicateExistingImage.Source is null) throw new Exception("Missing duplicate thumbnails");
-            GroupList.SelectedItem=other;
-            if(VM.Selected!=other || !GroupList.IsEnabled)throw new Exception("Group list is blocked by archiving");
-            var close=VisualDescendants(ArchiveDuplicateBar).OfType<Button>().First(button=>button.Content?.ToString()=="取消本组");
+            var dialog=await WaitForDuplicateDialogAsync();
+            var images=VisualDescendants((UIElement)dialog.Content).OfType<Image>().ToArray();
+            for (var i=0;i<120 && images.Any(image=>image.Source is null);i++) await Task.Delay(25);
+            if (images.Length!=2 || images.Any(image=>image.Source is null)) throw new Exception("Missing duplicate thumbnails");
+            var close=VisualDescendants(dialog).OfType<Button>().First(button=>button.Content?.ToString()=="取消本组");
             ((IInvokeProvider)new ButtonAutomationPeer(close).GetPattern(PatternInterface.Invoke)).Invoke();
             await task;
             if(!File.Exists(source)||!File.Exists(existing)||group.Archived)throw new Exception("Cancel changed files");
+            var recycleChoice=ConfirmArchiveDuplicateAsync(group,new ArchiveDuplicate(source,existing,""),default);
+            var queued=ConfirmArchiveDuplicateAsync(other,new ArchiveDuplicate(otherSource,existing,""),default);
+            dialog=await WaitForDuplicateDialogAsync();
+            var recycle=VisualDescendants(dialog).OfType<Button>().First(button=>Equals(button.Content,"回收待移动文件"));
+            ((IInvokeProvider)new ButtonAutomationPeer(recycle).GetPattern(PatternInterface.Invoke)).Invoke();
+            if(await recycleChoice!=ArchiveDuplicateChoice.Recycle)throw new Exception("Duplicate recycle decision did not reach the archive planner");
+            dialog=await WaitForDuplicateDialogAsync();
+            close=VisualDescendants(dialog).OfType<Button>().First(button=>Equals(button.Content,"取消本组"));
+            ((IInvokeProvider)new ButtonAutomationPeer(close).GetPattern(PatternInterface.Invoke)).Invoke();
+            if(await queued!=ArchiveDuplicateChoice.Cancel)throw new Exception("The next duplicate did not wait for the first dialog");
             VM.Selected=group;RenderSelection();
             var moving=ArchiveCoreAsync();
-            for(var attempt=0;attempt<150&&!ArchiveDuplicateBar.IsOpen;attempt++)await Task.Delay(25);
-            if(!ArchiveDuplicateBar.IsOpen)throw new Exception("No duplicate decision on second archive");
-            GroupList.SelectedItem=other;
-            var move=VisualDescendants(ArchiveDuplicateBar).OfType<Button>().First(button=>button.Content?.ToString()=="仍移动");
+            dialog=await WaitForDuplicateDialogAsync();
+            var move=VisualDescendants(dialog).OfType<Button>().First(button=>button.Content?.ToString()=="仍移动");
             ((IInvokeProvider)new ButtonAutomationPeer(move).GetPattern(PatternInterface.Invoke)).Invoke();
             await moving;
             if(File.Exists(source)||!File.Exists(existing)||!group.Archived||VM.Selected!=other)
                 throw new Exception($"Archive or selection failed: source={File.Exists(source)}, comparison={File.Exists(existing)}, archived={group.Archived}, selected={VM.Selected?.Title}");
             VM.Selected=group;RenderSelection();
             if(!OpenBrandButton.IsEnabled)throw new Exception("Archived directory action disabled");
+            if (File.Exists(BrandWorkbook.SourcePath(Path.Combine(root,"BMW")))) throw new Exception("Archiving into an existing directory should not create a workbook");
             await VerifyArchiveConcurrencyAsync(directory,root,group,other);
             await VerifyArchiveMergeAsync(directory,root,group,other);
             await VerifyGroupHistoryRetentionAsync(directory);
             File.WriteAllText(Path.Combine(directory,"result.txt"),"Passed");
         }
         catch(Exception error){File.WriteAllText(Path.Combine(directory,"result.txt"),error.ToString());}
+    }
+
+    private async Task<ContentDialog> WaitForDuplicateDialogAsync()
+    {
+        for (var attempt=0;attempt<150;attempt++)
+        {
+            if (archiveDuplicateDialog is {} dialog && ModalOpen() &&
+                VisualDescendants(dialog).OfType<Button>().Any(button=>Equals(button.Content,"仍移动")))
+                return dialog;
+            await Task.Delay(25);
+        }
+        throw new Exception("Expected a native duplicate dialog");
     }
 
     private async Task VerifyGroupHistoryRetentionAsync(string fixture)
@@ -93,6 +112,7 @@ public sealed partial class MainPage
         await UndoSelectedMoveAsync(archived);
         if(archived.Archived)throw new Exception("Initial undo did not restore the group");
         archived.FolderName="Unique first";
+        archived.Confirmed=new() {Brand="BMW",Series="M3",Code="G80",Phase="LCI",ProductionYears="2024-2026",WorldwideLimit="125"};
         other.FolderName="Unique second";
         other.TargetBrand="BMW";
         var spareSource=await FixtureImageAsync(Path.Combine(directory,"third.jpg"),320,240);
@@ -149,6 +169,9 @@ public sealed partial class MainPage
             GroupList.SelectedItem=archived;
         });
         if(!archived.Archived || VM.Selected!=archived)throw new Exception("Auto-advance switch did not retain selection");
+        var metadata=BrandWorkbook.Read(BrandWorkbook.SourcePath(Path.Combine(root,"BMW"))).Rows.Single(row=>row.Folder=="Unique first");
+        if (metadata.Code!="G80" || metadata.Phase!="LCI" || metadata.Years!="2024-2026" || metadata.WorldwideLimit!="125")
+            throw new Exception("New archive did not write the confirmed fields");
         await TestFileWorkAsync(()=>UndoSelectedMoveAsync(archived),()=>
         {
             GroupList.SelectedItem=spare;

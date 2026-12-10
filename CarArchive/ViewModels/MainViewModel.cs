@@ -212,7 +212,10 @@ public sealed partial class MainViewModel : Observable
     }
     public void ApplyRecognitionResult(PhotoGroup group,RecognitionResult result)
     {
+        result.Identity.WorldwideLimit="";
+        var previous=group.Confirmed;
         group.Suggestion=result;group.Confirmed=result.Identity.Clone();group.NamingOriginalIdentity=result.Identity.Clone();
+        if (previous.NamingKey==group.Confirmed.NamingKey) group.Confirmed.WorldwideLimit=previous.WorldwideLimit;
         if(result.Verification is not null) StoreVerification(group,result.Verification);else group.Verification=null;
         group.ManualName=false;group.ManualTargetBrand=false;group.PreviousFolderName="";
         group.TargetBrand=Naming.ResolveBrand(group.Confirmed,State);GenerateName(group);
@@ -330,6 +333,7 @@ public sealed partial class MainViewModel : Observable
     {
         if(group.Archived) throw new InvalidOperationException("本组已经归档。");
         if(group.FilesPending) throw new InvalidOperationException("本组照片操作尚未完成，请先恢复后再归档。");
+        var identity=group.Confirmed.Clone();
         var selectedRevision=selectionRevision;var root=capturedRoot ?? State.Settings.ArchiveRoot;var brand=capturedBrand??group.TargetBrand;var folder=capturedFolder??group.FolderName;
         // Freeze the source/reference set before leaving the UI thread.
         var snapshot=new PhotoGroup { Id=group.Id,Photos=new(group.Photos.Select(p=>p.Snapshot())) };
@@ -348,6 +352,7 @@ public sealed partial class MainViewModel : Observable
         },ct);
         using var libraryWriter=await ArchiveBrowser.RootWriter.EnterAsync(root,ct);
         var context=SynchronizationContext.Current;
+        var catalogWarning="";
         try {
             CrashJournal.Trace("Archive.Plan.Begin",group.Id,snapshot.Photos.Count);
             var job=await Task.Run(()=>Archive.PlanAsync(snapshot,root,brand,folder,ct,references,
@@ -356,16 +361,18 @@ public sealed partial class MainViewModel : Observable
                     var paths=items.Select(item=>item.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     var photos=group.Photos.Where(p=>paths.Contains(Path.GetFullPath(p.Path))).ToList();
                     await RecycleInFileSlotAsync(group,photos,token,items);return true;
-                }),requireExistingDirectory),ct);
+                }),requireExistingDirectory,identity),ct);
             if(job.Entries.Count==0)return;
             CrashJournal.Trace("Archive.Move.Begin",group.Id,job.Entries.Count);
             await Task.Run(()=>Archive.ExecuteAsync(job,ct),ct);
             CrashJournal.Trace("Archive.Move.End",group.Id,job.Entries.Count);
+            if (job.CatalogWrite is {} write && job.CreatedDirectories.Contains(Path.Combine(write.Root,write.Brand,write.Row.Folder),StringComparer.OrdinalIgnoreCase))
+                catalogWarning=await TryWriteBrandCatalogAsync(write);
         } finally {
             if(Groups.Contains(group)) await ReconcileArchiveAsync(group);
         }
         if(autoAdvance) AdvanceAfterArchive(group,selectedRevision);
-        Status="已归档；共享原图将在所有使用它的分组归档后删除。";
+        Status=catalogWarning.Length==0?"已归档；共享原图将在所有使用它的分组归档后删除。":"已归档 · "+catalogWarning;
     }
     private static Task<T> OnUiAsync<T>(SynchronizationContext? context,Func<Task<T>> action)
     {
@@ -414,10 +421,16 @@ public sealed partial class MainViewModel : Observable
         var destination=job.Entries.FirstOrDefault()?.Destination;
         var jobRoot=string.IsNullOrEmpty(destination)?State.Settings.ArchiveRoot:Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(destination)))??State.Settings.ArchiveRoot;
         using var libraryWriter=await ArchiveBrowser.RootWriter.EnterAsync(jobRoot,ct);
-        try { await Task.Run(async ()=> { if(undo) await Archive.UndoAsync(job,ct);else await Archive.ExecuteAsync(job,ct); },ct); }
+        var catalogWarning="";
+        try
+        {
+            await Task.Run(async ()=> { if(undo) await Archive.UndoAsync(job,ct);else await Archive.ExecuteAsync(job,ct); },ct);
+            if (!undo && job.CatalogWrite is {} write && job.CreatedDirectories.Contains(Path.Combine(write.Root,write.Brand,write.Row.Folder),StringComparer.OrdinalIgnoreCase))
+                catalogWarning=await TryWriteBrandCatalogAsync(write);
+        }
         finally { if(group is not null && Groups.Contains(group)) await ReconcileArchiveAsync(group); }
         CrashJournal.Trace(undo?"Archive.Undo.End":"Archive.Resume.End",job.GroupId,job.Entries.Count);
-        Status=undo?"已撤销所选组，其他组的副本保持不变。":"中断操作已恢复。";
+        Status=undo?"已撤销所选组，其他组的副本保持不变。":catalogWarning.Length>0?"中断操作已恢复 · "+catalogWarning:"中断操作已恢复。";
     }
     public async Task ClearNamingDataAsync()
     {

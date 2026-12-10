@@ -206,7 +206,7 @@ public sealed partial class MainPage
         ("品牌",before.Brand,after.Brand),("车系",before.Series,after.Series),("型号",before.Variant,after.Variant),
         ("车身",before.Body,after.Body),("名称",before.OfficialName,after.OfficialName),
         ("代次",before.Generation,after.Generation),("代号",before.Code,after.Code),
-        ("改款",before.Phase,after.Phase),("套件",before.Package,after.Package),("生产年份",before.ProductionYears,after.ProductionYears)
+        ("改款",before.Phase,after.Phase),("套件",before.Package,after.Package),("生产年份",before.ProductionYears,after.ProductionYears),("限量",before.WorldwideLimit,after.WorldwideLimit)
     ];
     private async void Rules_Click(object sender,RoutedEventArgs e)
     {

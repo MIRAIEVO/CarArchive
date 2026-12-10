@@ -4,10 +4,11 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion><RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget><UseWinUI>true</UseWinUI><WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained><WinUISDKReferences>false</WinUISDKReferences>
-    <ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>Browser.ico</ApplicationIcon><Version>2.0.1</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>Browser.ico</ApplicationIcon><Version>2.1</Version>
     <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../CarArchive.Core/CarArchive.Core.csproj"/>
     <Compile Include="../../Contracts/LibraryV1/LibraryPaths.cs" Link="Contract/LibraryPaths.cs"/>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5"/>
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957"/>

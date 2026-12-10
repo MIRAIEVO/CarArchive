@@ -78,8 +78,10 @@ public static class NamingGuideEngine
         var profile=guide?.Index.Profiles(brandKey,family).Where(p=>(p.Generation.Length==0 || p.Generation==generation)
                 && (p.Model.Length==0 || p.Model==modelKey || exact.Any(e=>NamingText.Key(e.Model)==p.Model)))
             .OrderByDescending(p=>(p.Model.Length>0?2:0)+(p.Generation.Length>0?1:0)).ThenByDescending(p=>p.Votes).FirstOrDefault();
+        profile??=guide?.Index.Profiles(brandKey,"").FirstOrDefault(p=>p.Model.Length==0 && p.Generation.Length==0 && p.Votes>=3);
         var style=profile is not null?profile.Style:"{generation} {phase}";
-        var reason=profile is null?"默认：完整型号＋代次／改款":profile.Id+" · "+profile.Brand+" / "+profile.Family+" · "+profile.Resolution;
+        var reason=profile is null?"默认：完整型号＋代次／改款":profile.Id+" · "+profile.Brand+
+            (profile.Family.Length==0?" 品牌规则":" / "+profile.Family)+" · "+profile.Resolution;
         style=LocalNamingLearning.SuffixStyle(car,state,style,out var learnedSuffix);
         if(learnedSuffix.Length>0) reason=learnedSuffix;
         if(policy?.Suffix=="none") { style="";reason+="；明确补充：不添加代次／代号括号"; }
@@ -152,7 +154,8 @@ public static class NamingGuideEngine
             var legacyGeneration=code.ToUpperInvariant() switch {"XJ40"=>"4th","X300"=>"5th","X308"=>"6th","X350" or "X358"=>"7th","X351"=>"8th",_=>""};
             if(legacyGeneration.Length>0){generation=legacyGeneration;reason+="；Jaguar补充要求：XJ计入历史世代";}
         }
-        var localModel=LocalModelSpelling.Resolve(NamingPolicies.Model(model,family,policy),brand,family,code,generation,guide);
+        model=NamingPolicies.SampleSpelling(NamingPolicies.Model(model,family,policy),brand,family);
+        var localModel=LocalModelSpelling.Resolve(model,brand,family,code,generation,guide);
         if(localModel is not null){model=localModel;reason+="；沿用已收录车型用词";}
 
         // Vocabulary rules are local and cannot change the chosen suffix policy.
@@ -176,7 +179,7 @@ public static class NamingGuideEngine
             model=Regex.Replace(model,@"\bS[ -]line\b","S-line",RegexOptions.IgnoreCase);
         }
         if(b=="bmw") model=Regex.Replace(model,"Coupé","Coupe",RegexOptions.IgnoreCase);
-        model=NamingPolicies.Model(model,family,policy);
+        model=NamingPolicies.SampleSpelling(NamingPolicies.Model(model,family,policy),brand,family);
         if(b=="mclaren")
         {
             var preferred=NamingText.Clean(Regex.Replace(model,@"\bCoupe\b"," ",RegexOptions.IgnoreCase));
@@ -203,7 +206,7 @@ public static class NamingGuideEngine
         if(policy?.Suffix.Length>0 || policy?.ModelConvention is "AMG" or "MercedesFullSeries" || policy?.ModelConvention=="Porsche" && family is "718" or "911" or "Cayman" or "Boxster")
         {
             var oldParts=Regex.Match(remembered.Name,@"^(.*?)(?:\s+\(([^()]*)\))?$");
-            if(oldParts.Groups[2].Value!=suffix || NamingPolicies.Model(oldParts.Groups[1].Value,family,policy)!=oldParts.Groups[1].Value) return generated;
+            if(oldParts.Groups[2].Value!=suffix || NamingPolicies.SampleSpelling(NamingPolicies.Model(oldParts.Groups[1].Value,family,policy),brand,family)!=oldParts.Groups[1].Value) return generated;
         }
         return remembered;
     }

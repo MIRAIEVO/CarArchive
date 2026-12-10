@@ -1,7 +1,10 @@
 
 
 
-const mediaFields=["brandText","modelText","search","kind","after","before","place"]         ;
+
+
+
+
 
 
 
@@ -19,9 +22,12 @@ let folders                        ={}, state      ;
 const logos=new Map                      ();
 const brandKey=(name       )=>name.normalize("NFKD").replace(/\p{M}/gu,"").trim().replace(/[\s_-]+/g," ").toLowerCase();
 let brand="",model="",media=false,offset=0,total=0,version=0,anchor=-1,active="",previewPath="",seen="",working=false;
-let directorySearch                          ,mediaFilters                       ;
+let directorySearch                          ;
+let searchTimer                 , searchLoad                                                      ;
+const pageSize=120;
 let items           =[],selected=new Set        (),clip                                              =null, dragSource="";
 const preferenceKey="cararchive-gallery-view";
+let viewReady=false;
 let view={layout:"grid",size:"medium",sort:"name",groupByLetter:false};
 try{
  const saved=JSON.parse(localStorage.getItem(preferenceKey)||"null");
@@ -49,16 +55,20 @@ function syncHistory(){
  ($("back")                     ).disabled=historyIndex===0;
  ($("forward")                     ).disabled=historyIndex===history.length-1;
 }
-function saveLocation(){history[historyIndex]={brand,model,media,offset,top:$("scroll").scrollTop,filters:mediaFilters};}
+function saveLocation(){history[historyIndex]={brand,model,media,offset,top:$("scroll").scrollTop};}
 function openLocation(entry              ){
- ({brand,model,media,offset,filters:mediaFilters}=entry);selected.clear();anchor=-1;active="";directorySearch=undefined;
+ if(brand!==entry.brand)catalogFilter=undefined;
+ if(brand!==entry.brand || entry.media) catalogEditing=false;
+ if(entry.brand&&!entry.model&&!entry.media) catalogMemory=undefined;
+ clearTimeout(searchTimer);
+ ({brand,model,media,offset}=entry);selected.clear();anchor=-1;active="";directorySearch=undefined;
  ($("folderSearch")                    ).value="";
  syncHistory();
  run(async()=>{await draw();if(history[historyIndex]===entry)$("scroll").scrollTop=entry.top;});
 }
-function navigate(b       ,m="",files=false,filters              ){
- const entry={brand:b,model:m,media:files,offset:0,top:0,filters};
- if(b===brand&&m===model&&files===media&&filters===mediaFilters){
+function navigate(b       ,m="",files=false){
+ const entry={brand:b,model:m,media:files,offset:0,top:0};
+ if(b===brand&&m===model&&files===media){
   if(directorySearch)openLocation(entry);return;
  }
  saveLocation();history.splice(historyIndex+1);
@@ -71,7 +81,42 @@ function applyView(){
  ($("groupByLetter")                    ).checked=view.groupByLetter;
  document.querySelectorAll                  ("#viewMenu input[type=radio]").forEach(i=>i.checked=view[i.name                   ]===i.value);
 }
-function saveView(){try{localStorage.setItem(preferenceKey,JSON.stringify(view));}catch{} applyView();}
+function saveView(){
+ applyView();
+ if(!viewReady)return;
+ const settings          ={Layout:view.layout,Size:view.size,Sort:view.sort,GroupByLetter:view.groupByLetter,
+  CatalogColumn:catalogSort?.column||"",CatalogDirection:catalogSort?.direction||1};
+ run(()=>rpc("saveView",settings));
+}
+function restoreView(settings           ){
+ if(viewReady)return;
+ viewReady=true;
+ if(settings){
+  view={layout:settings.Layout,size:settings.Size,sort:settings.Sort,groupByLetter:settings.GroupByLetter};
+  if(settings.CatalogColumn)catalogSort={column:settings.CatalogColumn,direction:settings.CatalogDirection};
+  applyView();
+ }else saveView();
+}
+const scroll=$("scroll");
+new ResizeObserver(()=>{
+ scroll.parentElement?.style.setProperty("--catalog-gutter",(scroll.offsetWidth-scroll.clientWidth)+"px");
+ scheduleNameFit();
+}).observe(scroll);
+
+let nameFitFrame=0;
+function scheduleNameFit(){
+ cancelAnimationFrame(nameFitFrame);
+ nameFitFrame=requestAnimationFrame(()=>{
+  const names=[...$("cards").querySelectorAll             (".fit-name")];
+  for(const name of names) name.style.removeProperty("font-size");
+  let long=names.filter(name=>name.getBoundingClientRect().height>2*parseFloat(getComputedStyle(name).lineHeight)+1);
+  for(const size of [11,10,9,8]){
+   for(const name of long) name.style.fontSize=size+"px";
+   long=long.filter(name=>name.getBoundingClientRect().height>2*parseFloat(getComputedStyle(name).lineHeight)+1);
+   if(!long.length)break;
+  }
+ });
+}
 function drop(target            ,dest       ){target.ondragover=e=>{if(dragSource&&dragSource!==dest){e.preventDefault();target.classList.add("over");}};
  target.ondragleave=()=>target.classList.remove("over");target.ondrop=e=>{e.preventDefault();target.classList.remove("over");const src=dragSource;dragSource="";if(src&&src!==dest)run(()=>merge(src,dest));};}
 function draggable(n            ,src       ){n.draggable=true;n.ondragstart=e=>{dragSource=src;e.dataTransfer .setData("text/plain",src);e.dataTransfer .effectAllowed="move";};n.ondragend=()=>{dragSource="";document.querySelectorAll(".over").forEach(x=>x.classList.remove("over"));};}
@@ -105,8 +150,8 @@ function addMark(art            ,name       ,file       ){
  };
  art.replaceChildren(img);
 }
-function cardText(name       ,detail       ){
- const text=el("div","","card-text");text.append(el("strong",name),el("small",detail));return text;
+function cardText(name       ,detail       ,fitName=false){
+ const text=el("div","","card-text");text.append(el("strong",name,fitName?"fit-name":""),el("small",detail));return text;
 }
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
 function directoryBucket(name       ){
@@ -178,60 +223,348 @@ $("zoomArea").onlostpointercapture=()=>pan=null;
 click("zoomFit",()=>zoom(1));click("zoomIn",()=>zoom(scale*1.4));click("zoomOut",()=>zoom(scale/1.4));
 async function preview(p       ){previewPath=p;scale=1;dx=dy=0;position();const d=$("preview")                     ;($("big")                    ).removeAttribute("src");$("caption").textContent=p.split("\\").pop() ;if(!d.open)d.showModal();
  const src=await rpc("thumb",{path:p,large:true});if(previewPath===p&&src)($("big")                    ).src=src;}
-function drawDirectoryMatches(box            ,filter                ){
- resetThumbs();
- box.className="directories"+(filter.target==="model"?" matches":"")+(view.groupByLetter?" grouped":"");
- const matches=(text       ,query       )=>brandKey(query).split(/\s+/).every(word=>brandKey(text).includes(word));
- const entries=Object.entries(folders).filter(([name])=>matches(name,filter.brand))
-  .flatMap(([name,models])=>filter.target==="brand"?[{brand:name,model:""}]:
-    models.filter(model=>matches(model,filter.model)).map(model=>({brand:name,model})));
- const direction=view.sort==="name_desc"?-1:1;
- entries.sort((a,b)=>direction*collator.compare(a.model||a.brand,b.model||b.brand)||collator.compare(a.brand,b.brand));
- box.replaceChildren(directoryCards(entries,entry=>entry.model||entry.brand,entry=>{
-  const name=entry.model||entry.brand,card=el("button","","card");
-  card.title=entry.model?entry.brand+" / "+entry.model:name;
-  card.onclick=()=>navigate(entry.brand,entry.model,!!entry.model);
-  const art=el("div",entry.brand.slice(0,2).toUpperCase(),"art"),logo=logos.get(brandKey(entry.brand));
-  if(logo)addMark(art,entry.brand,logo.file);
-  card.append(art,cardText(name,entry.model?entry.brand:folders[entry.brand].length+" 个车型目录"));
-  return card;
- }));
- $("stats").textContent=entries.length+(filter.target==="model"?" 个车型":" 个品牌");
- $("empty").hidden=entries.length>0;$("empty").textContent="没有匹配的目录。";buttons();
+function yearRange(value       ){
+ const match=value.normalize("NFKC").trim().match(/^(\d{4})\s*(?:([-–—~至])\s*(\d{4})?)?$/);
+ if(!match)return undefined;
+ const start=Number(match[1]);
+ const last=match[3]?Number(match[3]):match[2]?Infinity:start;
+ return last>=start?{start,last,rank:Number.isFinite(last)?(start+last)/2:start}:undefined;
 }
+function limitNumber(value       ){
+ const match=value.normalize("NFKC").trim().match(/^((?:\d{1,3}(?:[ ,]\d{3})+|\d+))\s*(?:台|辆|units?)?$/i);
+ const number=match?Number(match[1].replace(/[ ,]/g,"")):0;
+ return Number.isSafeInteger(number)&&number>0?number:undefined;
+}
+function matchesDetails(entry             ,filter                ){
+ const years=yearRange(entry.row?.Years||"");
+ if((filter.firstYear!==undefined||filter.lastYear!==undefined)&&
+    (!years||years.last<(filter.firstYear??-Infinity)||years.start>(filter.lastYear??Infinity)))return false;
+ const limit=limitNumber(entry.row?.WorldwideLimit||"");
+ if(filter.limited==="yes"&&limit===undefined||filter.limited==="no"&&limit!==undefined)return false;
+ if(filter.firstLimit!==undefined||filter.lastLimit!==undefined)
+  return limit!==undefined&&limit>=(filter.firstLimit??0)&&limit<=(filter.lastLimit??Infinity);
+ return true;
+}
+function modelSearchResults(filter                ){
+ const {brand,model,withinBrand}=filter;
+ const key=JSON.stringify([state.root,state.revision,brand,model,withinBrand]);
+ if(searchLoad?.key===key)return searchLoad.task;
+ const task                          =rpc("modelSearch",{brand,model,withinBrand});
+ searchLoad={key,task};
+ void task.catch(()=>{if(searchLoad?.task===task)searchLoad=undefined;});
+ return task;
+}
+function compareModels(a             ,b             ){
+ const tie=collator.compare(a.name,b.name)||collator.compare(a.brand,b.brand);
+ if(view.sort==="name_desc")return -tie;
+ if(view.sort==="size")return (b.cover?.count||0)-(a.cover?.count||0)||tie;
+ if(view.sort==="recent"||view.sort==="old"){
+  const left=a.cover?.stamp||"",right=b.cover?.stamp||"";
+  if(!left||!right)return Number(!left)-Number(!right)||tie;
+  return (view.sort==="recent"?right.localeCompare(left):left.localeCompare(right))||tie;
+ }
+ return tie;
+}
+function modelTile(entry             ){
+ const {brand,name,cover}=entry,card=el("button","","card");
+ card.title=brand+" / "+name;card.onclick=()=>navigate(brand,name,true);
+ const image=el("div","\uE8B7","photo cover glyph");
+ if(cover?.path){image.dataset.path=cover.path;observer.observe(image);}
+ card.append(image,cardText(name,brand,true));
+ return card;
+}
+async function drawDirectoryMatches(box            ,filter                ,revision       ){
+ let result                 ;
+ try{result=state.root?await modelSearchResults(filter):{models:[],unreadable:0};}
+ catch(error){if(revision!==version)return;throw error;}
+ if(revision!==version)return;
+ const entries=result.models.filter(entry=>matchesDetails(entry,filter)).sort(compareModels);
+ if(offset>=entries.length)offset=Math.max(0,Math.floor((entries.length-1)/pageSize)*pageSize);
+ resetThumbs();
+ if(view.layout==="list"){
+  box.className="catalog matches";
+  box.replaceChildren(catalogList(entries,true));
+ }else{
+  box.className="directories matches"+(view.groupByLetter?" grouped":"");
+  box.replaceChildren(directoryCards(entries.slice(offset,offset+pageSize),entry=>entry.name,modelTile));
+ }
+ scheduleNameFit();
+ $("stats").textContent=entries.length+" 个车型";
+ $("notice").textContent=result.unreadable?result.unreadable+" 个品牌的工作簿暂不可读，相关字段可能缺失。":"";
+ $("empty").hidden=entries.length>0;$("empty").textContent="没有匹配的车型。";
+ updatePager(entries.length,entries.length>pageSize);buttons();
+}
+
+const catalogFields=[
+ ["series","车系","Series"],["code","代号","Code"],["phase","中改","Phase"],
+ ["years","年份","Years"],["worldwideLimit","全球限量","WorldwideLimit"]
+]         ;
+
+
+let catalogEditing=false,catalogSaving=0,catalogWrites=Promise.resolve();
+
+let catalogFilter                       ;
+const facetEntry=(row            )                       =>({
+ series:row?.Series.trim()||"",code:row?.Code.trim()||"",phase:row?.Phase.trim()||""
+});
+const sameFacet=(a       ,b       )=>a.toLocaleLowerCase()===b.toLocaleLowerCase();
+function fitsFacet(row            ){
+ if(!catalogFilter)return true;
+ const candidate=facetEntry(row);
+ return Object.entries(catalogFilter).every(([key,value])=>sameFacet(candidate[key                      ],value));
+}
+function renderCatalogFilter(count        ){
+ const visible=catalogLocation()&&view.layout==="list"&&!!catalogFilter;
+ $("catalogFilter").hidden=!visible;
+ if(!visible||count===undefined||!catalogFilter)return;
+ const qualifiers=[catalogFilter.series||"车系未填写"];
+ if(catalogFilter.code!==undefined)qualifiers.push(catalogFilter.code||"代号未填写");
+ if(catalogFilter.phase!==undefined)qualifiers.push(catalogFilter.phase);
+ $("catalogFilterTerms").textContent=qualifiers.join(" / ")+" · "+count+" 个车型";
+}
+function applyFacet(field                        ,row           ){
+ const labels=facetEntry(row);
+ catalogFilter={series:labels.series};
+ if(field!=="series")catalogFilter.code=labels.code;
+ if(field==="phase")catalogFilter.phase=labels.phase;
+ $("scroll").scrollTop=0;
+ run(async()=>{await draw();$("clearCatalogFilter").focus({preventScroll:true});});
+}
+function clearCatalogFilter(){
+ catalogFilter=undefined;
+ $("scroll").scrollTop=0;
+ run(async()=>{await draw();$("folderSearch").focus({preventScroll:true});});
+}
+click("clearCatalogFilter",clearCatalogFilter);
+let catalogSort                                                ;
+let catalogMemory                                                ;
+const catalogDrafts=new Map                                                                      ();
+let catalogOpen                                                     ;
+
+function catalogLocation(){return !!state?.root&&!!brand&&!model&&!media&&!directorySearch;}
+function catalogKey(){return JSON.stringify([state.root,brand]);}
+function catalogLookup(name       ){return name.toLowerCase();}
+function updateCatalogEdit(){
+ const edit=$("catalogEdit")                     ;
+ edit.hidden=!catalogLocation();
+ edit.disabled=catalogSaving>0;
+ edit.setAttribute("aria-pressed",String(catalogEditing));
+ $("catalogEditLabel").textContent=catalogEditing?"结束编辑":"编辑模式";
+}
+function readCatalog()                         {
+ const key=catalogKey();
+ if(catalogMemory?.key===key)return Promise.resolve(catalogMemory.snapshot);
+ if(catalogOpen?.key===key)return catalogOpen.task;
+ const task                         =rpc("brandCatalog",{brand}).then(snapshot=>{
+  if(catalogLocation()&&catalogKey()===key)catalogMemory={key,snapshot};
+  return snapshot;
+ }).finally(()=>{if(catalogOpen?.task===task)catalogOpen=undefined;});
+ catalogOpen={key,task};
+ return task;
+}
+function editableCell(rowName       ,field             ,value       ){
+ const cell=el("td","","catalog-field");
+ const [column,label]=field;
+ const owner=brand,key=catalogKey(),draftKey=JSON.stringify([state.root,owner,rowName,column]);
+ const button=el("button","","catalog-cell")                     ;
+ function showValue(){
+  const draft=catalogDrafts.get(draftKey);
+  button.textContent=draft?.value??value;
+  button.classList.toggle("catalog-unsaved",!!draft?.failed);
+  button.setAttribute("aria-label",rowName+" · "+label+(button.textContent?" · "+button.textContent:""));
+  button.title=draft?.failed?"保存失败，点击重试":button.textContent||"填写"+label;
+ }
+ showValue();
+ button.onclick=()=>{
+  const prior=catalogDrafts.get(draftKey);
+  if(prior?.pending)return;
+  const input=el("input","","catalog-input")                    ;
+  input.type="text";input.maxLength=32767;input.value=prior?.value??value;input.setAttribute("aria-label",rowName+" · "+label);
+  if(prior?.failed)input.setAttribute("aria-invalid","true");
+  let closed=false;
+  function close(restoreFocus=false){
+   if(closed)return;
+   closed=true;
+   input.replaceWith(button);
+   showValue();
+   if(restoreFocus)button.focus({preventScroll:true});
+  }
+  function save(restoreFocus=false){
+   if(closed)return;
+   const previous=prior?.previous??value;
+   const entered=input.value;
+   if(entered===previous){catalogDrafts.delete(draftKey);close(restoreFocus);return;}
+   const draft={previous,value:entered,failed:false,pending:true};
+   catalogDrafts.set(draftKey,draft);
+   close(restoreFocus);
+   catalogSaving++;
+   updateCatalogEdit();
+   catalogWrites=catalogWrites.then(async()=>{
+    try{
+     const snapshot                =await rpc("editBrandCatalog",{brand:owner,folder:rowName,column,previous,value:entered});
+     value=entered;
+     if(catalogLocation()&&catalogKey()===key)catalogMemory={key,snapshot:{...snapshot,folders:folders[owner]}};
+     catalogDrafts.delete(draftKey);
+     $("notice").textContent="已保存到 Excel";
+    }catch(error){
+     draft.pending=false;draft.failed=true;
+     $("notice").textContent=(error         ).message+" 点击有边框的单元格重试。";
+    }finally{catalogSaving--;showValue();updateCatalogEdit();}
+   });
+  }
+  input.onkeydown=event=>{
+   if(event.isComposing)return;
+   if(event.key==="Enter"){event.preventDefault();save(true);}
+   else if(event.key==="Escape"){
+    event.preventDefault();catalogDrafts.delete(draftKey);close(true);
+   }
+  };
+  input.onblur=()=>save();
+  cell.replaceChildren(input);input.focus();input.select();
+ };
+ cell.append(button);
+ return cell;
+}
+function catalogList(entries               ,search=false){
+ const table=el("table","","catalog-table")                    ;
+ table.setAttribute("aria-label",search?"车型搜索结果":brand+"车型资料");
+ const cells=catalogFields.map(([field,label])=>[field,label]         );
+ const columns                         =[["folder","目录名称"],...cells,["count","文件数"]];
+ const order=catalogSort;
+ const header=table.createTHead().insertRow();
+ for(const [column,label] of columns){
+  const th=document.createElement("th");th.scope="col";th.dataset.column=column;
+  const selected=order?.column===column;
+  const direction=selected?order.direction:column==="folder"&&view.sort==="name_desc"?-1:1;
+  const current=selected || !order && (column==="folder"&&view.sort.startsWith("name")||column==="count"&&view.sort==="size");
+  th.setAttribute("aria-sort",current?(selected?direction===1:column!=="count"&&direction===1)?"ascending":"descending":"none");
+  const button=el("button",label+(current?(th.getAttribute("aria-sort")==="ascending"?" ↑":" ↓"):""));
+  button.onclick=()=>{
+   catalogSort={column,direction:current?(th.getAttribute("aria-sort")==="ascending"?-1:1):1};
+   saveView();offset=0;$("scroll").scrollTop=0;run(async()=>{await catalogWrites;await draw();});
+  };
+  th.append(button);header.append(th);
+ }
+ const models=search?[...entries]:entries.filter(entry=>fitsFacet(entry.row));
+ if(!search)renderCatalogFilter(models.length);
+ if(order)models.sort((a,b)=>{
+  const names=collator.compare(a.name,b.name);
+  const fallback=names||collator.compare(a.brand,b.brand);
+  if(order.column==="folder")return order.direction*fallback;
+  if(order.column==="count")return order.direction*((a.cover?.count||0)-(b.cover?.count||0))||fallback;
+  const field=catalogFields.find(value=>value[0]===order.column) [2];
+  const left=a.row?.[field]||"",right=b.row?.[field]||"";
+  if(order.column==="years"||order.column==="worldwideLimit"){
+   const number=order.column==="years"?(value       )=>yearRange(value)?.rank:limitNumber;
+   const l=number(left),r=number(right);
+   if(l===undefined||r===undefined)return Number(l===undefined)-Number(r===undefined)||fallback;
+   return order.direction*(l-r)||fallback;
+  }
+  if(!left||!right)return Number(!left)-Number(!right)||fallback;
+  return order.direction*collator.compare(left,right)||fallback;
+ });
+ const group=view.groupByLetter&&(!order?view.sort.startsWith("name"):order.column==="folder");
+ const buckets=new Map                       ();
+ for(const entry of search?models.slice(offset,offset+pageSize):models){
+  const letter=group?directoryBucket(entry.name):"";
+  if(!buckets.has(letter))buckets.set(letter,[]);
+  buckets.get(letter) .push(entry);
+ }
+ const letters=[...buckets.keys()].filter(letter=>letter!=="#");
+ if(buckets.has("#"))letters.push("#");
+ const tbody=table.createTBody();
+ let last="";
+ for(const {name,brand:owner,cover,row:record} of letters.flatMap(letter=>buckets.get(letter) )){
+  const letter=group?directoryBucket(name):"";
+  if(letter&&letter!==last){
+   const bucket=tbody.insertRow();bucket.id="bucket-"+letter;bucket.className="catalog-bucket";
+   const th=document.createElement("th");th.colSpan=columns.length;th.scope="rowgroup";
+   const jump=el("button",letter);jump.title="跳转分组";jump.setAttribute("aria-haspopup","dialog");jump.onclick=()=>jumpToGroup(letters);
+   th.append(jump);bucket.append(th);last=letter;
+  }
+  const row=tbody.insertRow();row.className="catalog-row";
+  const button=el("button","","catalog-folder");button.title=name;button.onclick=()=>navigate(owner,name,true);
+  const thumb=el("span","\uE8B7","photo cover glyph");
+  if(cover?.path){thumb.dataset.path=cover.path;observer.observe(thumb);}
+  const label=el("span","","catalog-label");label.append(el("strong",name,"fit-name"));
+  if(search)label.append(el("small",owner));
+  button.append(thumb,label);row.insertCell().append(button);
+  for(const field of catalogFields){
+   const value=record?.[field[2]]||"";
+   if(catalogEditing&&!search)row.append(editableCell(name,field,value));
+   else {
+    const cell=row.insertCell();
+    const key=field[0];
+    if(record&&value.trim()&&(key==="series"||key==="code"||key==="phase")){
+     const facet=el("button",value,"catalog-facet");
+     const labels=facetEntry(record);
+     const active=!!catalogFilter&&sameFacet(catalogFilter.series,labels.series)&&
+      (key==="series" || catalogFilter.code!==undefined&&sameFacet(catalogFilter.code,labels.code))&&
+      (key!=="phase" || catalogFilter.phase!==undefined&&sameFacet(catalogFilter.phase,labels.phase));
+     facet.setAttribute("aria-label","筛选"+field[1]+" "+value);
+     facet.setAttribute("aria-pressed",String(active));
+     facet.title="筛选"+field[1]+" · "+value;
+     facet.onclick=()=>{if(search)navigate(owner);applyFacet(key,record);};
+     cell.append(facet);
+    }else{cell.textContent=value;cell.title=value;}
+   }
+  }
+  const count=row.insertCell();count.className="catalog-count";count.textContent=String(cover?.count||0);
+  const dest=owner+"\\"+name;
+  if(!catalogEditing||search)draggable(row,dest);
+  drop(row,dest);row.oncontextmenu=e=>contextMenu(e,dest);
+ }
+ return table;
+}
+
 async function draw(){
  const rev=++version;
- $("heading").textContent=directorySearch?(directorySearch.target==="model"?"车型搜索结果":"品牌搜索结果"):
-  mediaFilters?"媒体搜索结果":model||brand||(media?"全部媒体":"品牌");
+ updateCatalogEdit();renderCatalogFilter();
+ ($("folderSearch")                    ).placeholder=brand?"搜索当前品牌车型":"搜索车型";
+ $("heading").textContent=directorySearch?"车型搜索结果":model||brand||(media?"全部媒体":"品牌");
  $("brandCrumb").hidden=!brand;$("brandCrumb").textContent=brand;$("modelCrumb").textContent=model;
  $("rename").hidden=!brand||!!directorySearch;$("pager").hidden=!media||!!directorySearch;
  const box=$("cards");
- if(directorySearch){drawDirectoryMatches(box,directorySearch);return;}
+ if(directorySearch){await drawDirectoryMatches(box,directorySearch,rev);return;}
  const fragment=document.createDocumentFragment();
- const query=media?{brand,model,offset,...mediaFilters,sort:view.sort}:{brand};
- const [result,covers]=await Promise.all([
+ const query=media?{brand,model,offset,sort:view.sort}:{brand};
+ const [result,covers,catalog]=await Promise.all([
   state?.root?rpc("query",query):{total:0,bytes:0,videos:0,items:[]},
-  state?.root&&brand&&!media?rpc("covers",{brand}):{}
+  state?.root&&brand&&!media?rpc("covers",{brand}):{}                        ,
+  catalogLocation()?readCatalog():undefined
  ]);if(rev!==version)return;
+ if(catalog?.folders)folders[brand]=catalog.folders;
  total=result.total;items=media?result.items:[];if(media&&offset>0&&offset>=total){offset=Math.max(0,Math.floor((total-1)/120)*120);return draw();}
  resetThumbs();box.className=media?"media":"directories";
  box.classList.toggle("grouped",!media&&view.groupByLetter);
  if(media)items.forEach((r,i)=>{const card=el("button","","card");card.dataset.path=r.path;card.title=r.path+"\n"+(r.place||"地点未知");card.onclick=e=>selection(i,e);card.ondblclick=()=>run(()=>preview(r.path));
  const thumb=el("div",r.kind==="video"?"▷":"▧","photo");thumb.dataset.path=r.path;card.append(thumb,cardText(r.name,r.date+" · "+(r.place||r.model)));fragment.append(card);observer.observe(thumb);});
+ else if(catalog&&view.layout==="list"){
+  box.className="catalog";
+  const records=new Map(catalog.rows.map(row=>[catalogLookup(row.Folder),row]));
+  fragment.append(catalogList(directoryNames(covers).map(name=>({brand,name,row:records.get(catalogLookup(name)),cover:covers[name]}))));
+ }
  else fragment.append(directoryCards(directoryNames(covers),name=>name,name=>{
  const card=el("button","","card");card.title=name;card.onclick=()=>brand?navigate(brand,name,true):navigate(name);
  if(brand){
   const dest=brand+"\\"+name;draggable(card,dest);drop(card,dest);card.oncontextmenu=e=>contextMenu(e,dest);
   const cover=covers[name];const thumb=el("div","\uE8B7","photo cover glyph");
   if(cover?.path){thumb.dataset.path=cover.path;observer.observe(thumb);}
-  card.append(thumb,cardText(name,cover?cover.count+" 个文件":"空目录"));
+  card.append(thumb,cardText(name,cover?cover.count+" 个文件":"空目录",true));
  }
  else{const art=el("div",name.slice(0,2).toUpperCase(),"art");const logo=logos.get(brandKey(name));if(logo)addMark(art,name,logo.file);
- card.append(art,cardText(name,folders[name].length+" 个车型目录"));}
+ card.append(art,cardText(name,folders[name].length+" 个车型目录",true));}
  return card; }));
- box.replaceChildren(fragment);$("empty").hidden=!!box.childElementCount;$("empty").textContent=!state?.root?"选择归档根目录，开始浏览。":media?"当前条件下没有媒体。":"尚无分类目录。";
+ if(catalog?.warning)$("notice").textContent=catalog.warning;
+ box.replaceChildren(fragment);scheduleNameFit();$("empty").hidden=!!box.childElementCount;$("empty").textContent=!state?.root?"选择归档根目录，开始浏览。":media?"当前条件下没有媒体。":"尚无分类目录。";
  $("stats").textContent=(brand?"":Object.keys(folders).length+" 个品牌 · ")+(total-result.videos)+" 张照片 · "+result.videos+" 个视频 · "+bytes(result.bytes);
- $("page").textContent=(total?Math.floor(offset/120)+1:0)+" / "+Math.ceil(total/120);($("prev")                     ).disabled=offset===0;($("next")                     ).disabled=offset+120>=total;buttons();
+ updatePager(total,media);buttons();
+}
+function updatePager(count       ,visible        ){
+ $("pager").hidden=!visible;
+ $("page").textContent=(count?Math.floor(offset/pageSize)+1:0)+" / "+Math.ceil(count/pageSize);
+ ($("prev")                     ).disabled=offset===0;
+ ($("next")                     ).disabled=offset+pageSize>=count;
 }
 async function reload(){folders=state.root?await rpc("folders"):{};await draw();}
 async function change(work                     ){if(working)return;working=true;buttons();$("notice").textContent="正在处理…";
@@ -267,64 +600,86 @@ async function settings(){
  const nodes       =[label,limit,el("small","达到上限后清理最早使用的缩略图至 80%。"),pair,el("small",state.paired||"尚未配对")];
  for(const j of state.root?await rpc("pending"):[]){const btn=el("button","继续 "+j.action+" · "+j.done+"/"+j.count)                     ;btn.type="button";btn.onclick=()=>{($("modal")                     ).close();run(()=>change(()=>rpc("resume",{id:j.id})));};nodes.push(btn);if(j.action==='transfer'){const undo=el('button','还原此次再分类交接')                     ;undo.type='button';undo.onclick=()=>{($('modal')                     ).close();run(async()=>{if(await dialog('还原到原目录',[el('p','保留源文件名，原位置存在冲突时停止。')]))await change(()=>rpc('rollback',{id:j.id}));});};nodes.push(undo);}}
  if(await dialog("图库设置",nodes))await rpc("limit",{value:Number(limit.value)});}
-let polling=false;async function tick(){if(polling)return;polling=true;try{state=await rpc("state");$("status").textContent=state.status;
- const k=state.root+"|"+state.revision+"|"+state.status;if(seen!==k){seen=k;await reload();}}finally{polling=false;}}
+let polling=false;async function tick(){if(polling)return;polling=true;try{state=await rpc("state");restoreView(state.view);$("status").textContent=state.status;
+ const k=state.root+"|"+state.revision+"|"+state.status;
+ if(catalogSaving||document.querySelector(".catalog-input"))return;
+ if(seen!==k){seen=k;await reload();}
+ if(catalogLocation()&&catalogMemory?.key===catalogKey()&&!catalogOpen){
+  const currentBrand=brand,cached=catalogMemory;
+  const revision=await rpc("brandCatalogRevision",{brand:currentBrand});
+  if(currentBrand===brand&&catalogMemory===cached&&revision!==cached.snapshot.revision){
+   catalogMemory=undefined;await draw();
+  }
+ }
+ }finally{polling=false;}}
+window.addEventListener("focus",()=>{if(!catalogSaving&&!document.querySelector(".catalog-input")){catalogMemory=undefined;searchLoad=undefined;seen="";run(tick);}});
+click("catalogEdit",async()=>{
+ if(catalogSaving||!catalogLocation())return;
+ catalogEditing=!catalogEditing;
+ if(catalogEditing&&view.layout!=="list"){view.layout="list";saveView();}
+ await draw();
+});
 click("root",async()=>{if(await rpc("root")){history=[{brand:"",model:"",media:false,offset:0,top:0}];historyIndex=0;openLocation(history[0]);clip=null;seen="";await tick();}});click("settings",settings);
-click("home",()=>navigate(""));click("brandCrumb",()=>navigate(brand));click("refresh",async()=>{await rpc("refresh");seen="";await tick();});
-click("prev",()=>{offset=Math.max(0,offset-120);anchor=-1;return draw();});click("next",()=>{offset+=120;anchor=-1;return draw();});click("paste",paste);
+click("home",()=>navigate(""));click("brandCrumb",()=>navigate(brand));click("refresh",async()=>{await rpc("refresh");catalogMemory=undefined;seen="";await tick();});
+click("prev",()=>{offset=Math.max(0,offset-pageSize);anchor=-1;return draw();});click("next",()=>{offset+=pageSize;anchor=-1;return draw();});click("paste",paste);
 click("rename",async()=>{const input=el("input")                    ;input.value=model||brand;const old=model?brand+"\\"+model:brand;
  if(await dialog("重命名目录",[input])&&input.value!==(model||brand))await change(async()=>{await rpc("rename",{path:old,name:input.value});if(model)model=input.value;else brand=input.value;});});
 click("closePreview",()=>($("preview")                     ).close());click("openFile",()=>rpc("open",{path:previewPath}));
 document.querySelectorAll             ("[data-act]").forEach(n=>n.onclick=()=>run(()=>action(n.dataset.act           )));
 function setDirectorySearch(filter                          ){
- directorySearch=filter;
+ clearTimeout(searchTimer);
+ directorySearch=filter;offset=0;
  selected.clear();anchor=-1;active="";
  $("scroll").scrollTop=0;run(draw);
 }
 $("folderSearch").oninput=()=>{
- const model=value("folderSearch").trim();
- setDirectorySearch(model?{target:"model",brand:"",model}:undefined);
+ clearTimeout(searchTimer);
+ version++;
+ const term=value("folderSearch").trim();
+ if(!term){setDirectorySearch(undefined);return;}
+ searchTimer=window.setTimeout(()=>setDirectorySearch({brand:"",model:term,withinBrand:brand||undefined}),180);
 };
 const advance=$("advancedDialog")                     ;
-function syncSearchFields(){
- const target=value("searchTarget");
- $("modelField").hidden=target==="brand";
- $("scopeField").hidden=target!=="media";
- document.querySelectorAll             (".media-field").forEach(field=>field.hidden=target!=="media");
+function configureLimitRange(){
+ const disabled=value("limited")==="no";
+ ($("limitRange")                       ).disabled=disabled;
+ if(disabled)for(const id of ["firstLimit","lastLimit"])($(id)                    ).value="";
 }
-$("searchTarget").onchange=syncSearchFields;
+$("limited").onchange=configureLimitRange;
 click("advancedSearch",()=>{
- const target=directorySearch?.target||"media";
- ($("searchTarget")                     ).value=target;
- for(const field of mediaFields)($(field)                    ).value=mediaFilters?.[field]||"";
- if(directorySearch){
-  ($("brandText")                    ).value=directorySearch.brand;
-  ($("modelText")                    ).value=directorySearch.model;
- }
- ($("searchScope")                     ).value=brand?"current":"all";
- syncSearchFields();
+ const previous=directorySearch;
+ const defaults                                       ={
+  brandText:previous?.brand||previous?.withinBrand,modelText:value("folderSearch"),
+  firstYear:previous?.firstYear,lastYear:previous?.lastYear,limited:previous?.limited,
+  firstLimit:previous?.firstLimit,lastLimit:previous?.lastLimit
+ };
+ for(const [id,initial] of Object.entries(defaults))($(id)                    ).value=initial===undefined?"":String(initial);
+ configureLimitRange();
  advance.returnValue="cancel";advance.showModal();
+});
+advance.querySelector("form") .addEventListener("submit",event=>{
+ if((event.submitter                     )?.value!=="ok")return;
+ for(const [min,max] of [["firstYear","lastYear"],["firstLimit","lastLimit"]]){
+  const end=$(max)                    ;
+  if(value(min)&&end.value&&Number(value(min))>Number(end.value)){
+   event.preventDefault();
+   end.setCustomValidity("结束值需大于或等于起始值。");
+   end.reportValidity();end.setCustomValidity("");
+   return;
+  }
+ }
 });
 advance.addEventListener("close",()=>{
  if(advance.returnValue==="cancel"||!advance.returnValue)return;
  const quick=$("folderSearch")                    ;
- if(advance.returnValue==="clear"){
-  quick.value="";
-  if(mediaFilters)navigate(brand,model,true);
-  else setDirectorySearch(undefined);
-  return;
- }
- const target=value("searchTarget")                           ;
- const filters=Object.fromEntries(mediaFields.map(field=>[field,value(field).trim()]).filter(([,term])=>term))                ;
- if(target==="media"){
-  const scoped=value("searchScope")==="current";
-  navigate(scoped?brand:"",scoped?model:"",true,Object.keys(filters).length?filters:undefined);
- }else{
-  quick.value=target==="model"?(filters.modelText||""):"";
-  setDirectorySearch({target,brand:filters.brandText||"",model:quick.value});
- }
+ if(advance.returnValue==="clear"){quick.value="";setDirectorySearch(undefined);return;}
+ const number=(id       )=>value(id)?Number(value(id)):undefined;
+ quick.value=value("modelText").trim();
+ setDirectorySearch({brand:value("brandText").trim(),model:quick.value,
+  firstYear:number("firstYear"),lastYear:number("lastYear"),
+  limited:value("limited")                              ,
+  firstLimit:number("firstLimit"),lastLimit:number("lastLimit")});
 });
-for(const ext of "jpg jpeg heic heif dng png webp mp4 mov m4v avi mkv wmv webm mts m2ts 3gp".split(" "))($("kind")                     ).add(new Option(ext.toUpperCase(),"."+ext));
 document.addEventListener("keydown",e=>{
  if(e.altKey&&(e.key==="ArrowLeft"||e.key==="ArrowRight")&&!document.querySelector("dialog[open]")){e.preventDefault();stepHistory(e.key==="ArrowLeft"?-1:1);return;}
  if(document.querySelector("dialog[open]")||!media||directorySearch||working||/INPUT|SELECT|TEXTAREA/.test((e.target               ).tagName))return;
@@ -341,8 +696,8 @@ $("viewMenu").onchange=e=>{
   view.groupByLetter=(e.target                    ).checked;saveView();
   if(!media||directorySearch){$("scroll").scrollTop=0;run(draw);}return;
  }
- const field=e.target                    ;if(field.name==="layout"||field.name==="size"){view[field.name]=field.value;saveView();}
- else if(field.id==="sort"){view.sort=field.value;offset=0;saveView();run(draw);}
+ const field=e.target                    ;if(field.name==="layout"||field.name==="size"){view[field.name]=field.value;if(view.layout!=="list")catalogEditing=false;saveView();run(draw);}
+ else if(field.id==="sort"){view.sort=field.value;catalogSort=undefined;offset=0;saveView();run(draw);}
 };
 document.addEventListener("pointerdown",e=>{
  const target=e.target               ;
@@ -352,6 +707,8 @@ document.addEventListener("pointerdown",e=>{
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){
  if(!$("viewMenu").hidden){showView(false);$("view").focus();}
  if(!$("folderMenu").hidden)$("folderMenu").hidden=true;
+ if(!e.defaultPrevented&&catalogFilter&&!$("catalogFilter").hidden&&!document.querySelector("dialog[open],.catalog-input")&&
+  !(e.target               ).matches("input,textarea,select"))clearCatalogFilter();
 }});
 run(async()=>{
  const marks                                  =await fetch("logos/index.json").then(r=>r.ok?r.json():{}).catch(()=>({}));

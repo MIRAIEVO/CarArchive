@@ -102,6 +102,22 @@ public static class PortableData
                     if(!SHA256.HashData(inputFile).SequenceEqual(SHA256.HashData(outputFile))) throw new IOException("迁移文件校验失败："+relative);
                 }
             }
+            var viewDirectory=System.IO.Path.Combine(source,"gallery");
+            var viewSettings=System.IO.Path.Combine(viewDirectory,"view.json");
+            if (File.Exists(viewSettings) && !File.GetAttributes(viewDirectory).HasFlag(FileAttributes.ReparsePoint) &&
+                !File.GetAttributes(viewSettings).HasFlag(FileAttributes.ReparsePoint) &&
+                GalleryViewPreferences.Load(viewSettings) is {} galleryView)
+            {
+                var target=System.IO.Path.Combine(temporary,"gallery","view.json");
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
+                File.WriteAllText(target,System.Text.Json.JsonSerializer.Serialize(galleryView,StateStore.Json));
+            }
+            else if (LegacyGalleryView.Read(source,ct) is {} previousView)
+            {
+                var target=System.IO.Path.Combine(temporary,"gallery","view.json");
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
+                File.WriteAllText(target,System.Text.Json.JsonSerializer.Serialize(previousView,StateStore.Json));
+            }
             foreach(var provider in Enum.GetValues<RecognitionProvider>())
             {
                 var filename=ProviderCatalog.KeyFile(provider);

@@ -76,7 +76,30 @@ public static class NamingGuideBuilder
                 foreach(var generation in model.Where(e=>e.Generation.Length>0).GroupBy(e=>e.Generation)) AddProfile(guide,generation.ToList(),model.Key,generation.Key);
             }
         }
+        AddBrandProfiles(guide);
         return guide;
+    }
+    private static void AddBrandProfiles(NamingGuide guide)
+    {
+        foreach (var brand in guide.Inventory.GroupBy(row=>row.Brand,StringComparer.OrdinalIgnoreCase))
+        {
+            if (NamingPolicies.For(brand.Key,Mandatory) is not null) continue;
+            var families=brand.Where(row=>row.Family.Length>0).GroupBy(row=>NamingText.Key(row.Family))
+                .Select(family=>family.Where(row=>row.Warning.Length==0).ToArray()).Where(rows=>rows.Length>=2).ToArray();
+            if (families.Length<3 || families.Any(rows=>rows.Select(row=>row.Style).Distinct().Count()!=1)) continue;
+            var styles=families.Select(rows=>rows[0].Style).Distinct().ToArray();
+            if (styles.Length!=1 || styles[0] is not ("" or "{generation} {phase}" or "{code} {phase}" or "{years} {phase}")) continue;
+            var sources=families.SelectMany(rows=>rows).ToArray();
+            var phaseWords=sources.Where(row=>row.Phase.Length>0).Select(row=>row.PhaseWord).Distinct().ToArray();
+            if (phaseWords.Length>1) continue;
+            guide.Profiles.Add(new()
+            {
+                Id="profile-"+(guide.Profiles.Count+1).ToString("D4"),Brand=brand.Key,Style=styles[0],
+                PhaseWord=phaseWords.FirstOrDefault()??"Facelift",Votes=families.Length,
+                Resolution=$"{families.Length} 个车系各有至少两个目录，后缀风格一致，作为品牌缺省",
+                Sources=sources.Select(row=>row.Path).ToList()
+            });
+        }
     }
     private static void ApplyPolicies(NamingGuideEntry entry)
     {
