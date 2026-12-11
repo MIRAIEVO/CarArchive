@@ -32,9 +32,9 @@ if(args is ["refresh-shipped",var archiveRoot,var sourceData,var resources]) {
  foreach(var entry in portable.Inventory)
  {
     var identity=new CarIdentity {Brand=entry.Brand,Series=entry.Family,Variant=entry.Model,Generation=entry.Generation,
-        Code=entry.Code.Length>0?entry.Code:entry.RawCode,Phase=entry.Phase,Package=entry.Package,ProductionYears=entry.ProductionYears};
+        Code=entry.Code.Length>0?entry.Code:entry.RawCode,Phase=entry.Phase,ProductionYears=entry.ProductionYears};
     var decision=NamingGuideEngine.Generate(identity,cleanState,portable);
-    var name=NamingService.CleanGeneratedName(decision.Name);
+    var name=decision.ExistingDirectory?decision.Name:NamingService.CleanGeneratedName(decision.Name);
     var match=name==entry.Folder;
     probes.Add([entry.Brand,entry.Family,entry.Folder,identity.Variant,identity.Generation,identity.Code,identity.Phase,
         NamingService.DefaultName(identity),name,match?"是":"否",decision.Reason]);
@@ -45,14 +45,14 @@ if(args is ["refresh-shipped",var archiveRoot,var sourceData,var resources]) {
  NamingGuideStore.WriteAtomic(Path.Combine(resources,"命名输入推演.csv"),Csv(probes),true);
  NamingGuideStore.WriteAtomic(Path.Combine(resources,"命名差异与待复核.csv"),Csv(review),true);
  NamingGuideStore.WriteAtomic(Path.Combine(resources,"命名学习覆盖.json"),JsonSerializer.Serialize(new{
-    Version="2.1",Brands=portable.Inventory.Select(e=>e.Brand).Distinct().Count(),Folders=actual,FamilyProfiles=portable.Profiles.Count(profile=>profile.Family.Length>0),BrandProfiles=portable.Profiles.Count(profile=>profile.Family.Length==0),
+    Version="2.1.1",Brands=portable.Inventory.Select(e=>e.Brand).Distinct().Count(),Folders=actual,FamilyProfiles=portable.Profiles.Count(profile=>profile.Family.Length>0),BrandProfiles=portable.Profiles.Count(profile=>profile.Family.Length==0),
     SupplementFiles=noteCount,Probes=probes.Count-1,ExactProbeMatches=probes.Count-review.Count,DifferencesForReview=review.Count-1,
     IdentityMatched=portable.Inventory.Count(e=>e.HasIdentity),RememberNameClicks=source.NamingClicks.Count,
     EditedNameClicks=source.NamingClicks.Count(item=>!string.Equals(item.AutomaticName,item.FinalName,StringComparison.Ordinal)),
     EndpointsMatchedByClicks=clicksMatched,
     Scope="Local archive and supplements; confirmed remember-name records inform aliases and profiles only for existing endpoints. The release excludes raw click logs."
  },new JsonSerializerOptions {WriteIndented=true}),false);
- Console.WriteLine(JsonSerializer.Serialize(new {Folders=portable.Inventory.Count,Brands=portable.Inventory.Select(e=>e.Brand).Distinct().Count(),Rules=portable.Profiles.Count,Notes=portable.Notes.Count,Warnings=portable.Warnings.Count}));return 0;
+ Console.WriteLine(JsonSerializer.Serialize(new {Folders=portable.Inventory.Count,Brands=portable.Inventory.Select(e=>e.Brand).Distinct().Count(),Rules=portable.Profiles.Count,Notes=portable.Notes.Count,Matches=probes.Count-review.Count,Differences=review.Count-1,Remembered=source.NamingClicks.Count,Warnings=portable.Warnings.Count}));return 0;
 }
 if(args is ["export-shipped",var data,var destination]) {
  var exportSnapshot=ReadOnlyWorkspaceSnapshot.Load(data);

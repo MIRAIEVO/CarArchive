@@ -14,6 +14,56 @@ static class NamingTests
     }
     public static void Register(Action<string,Func<Task>> test)
     {
+        test("Naming: rebuilt guide distinguishes archive names from invariant new-variant rules",()=> {
+            var state=new WorkspaceState();
+            var guide=Build(Area(),state,
+                ("Audi","RS4 Avant (B9 Facelift)",null),
+                ("Audi","A4 45 TFSI (B9)",null),
+                ("Audi","A6 Avant e-tron (1st)",null),
+                ("BMW","3 Series 330i (G20)",null),
+                ("BMW","3 Series 330i (G20 LCI)",null),
+                ("BMW","3 Series 325i (E30 2nd_LCI)",null),
+                ("Mercedes-Benz","S-Class S 500 (W223)",null),
+                ("Mercedes-Benz","G-Class G 500 (W463)",null),
+                ("Mercedes-AMG","G 63 (W463A)",new() {Brand="Mercedes-AMG",Series="G-Class",Variant="G 63",Code="W463"}),
+                ("Mercedes-Maybach","S-Class S 580 (Z223)",null));
+            var cases=new (CarIdentity Car,string Expected,bool Existing)[]
+            {
+                (new() {Brand="Audi",Series="RS4",Variant="RS 4 Avant quattro",Code="B9",Phase="Facelift"},"RS4 Avant (B9 Facelift)",true),
+                (new() {Brand="Audi",Series="A4",Variant="45 TFSI quattro Sedan",Code="B9"},"A4 45 TFSI (B9)",true),
+                (new() {Brand="Audi",Series="A6",Variant="A6 Avant e-tron",Generation="1st"},"A6 Avant e-tron (1st)",true),
+                (new() {Brand="Audi",Series="RS4",Variant="RS4 Avant Example Edition",Code="B9",Phase="Facelift"},"RS4 Avant Example Edition (B9 Facelift)",false),
+                (new() {Brand="BMW",Series="3 Series",Variant="330i Sedan xDrive",Code="G20",Phase="Facelift"},"3 Series 330i (G20 LCI)",true),
+                (new() {Brand="BMW",Series="3 Series",Variant="325i",Code="E30",Phase="2nd Facelift"},"3 Series 325i (E30 2nd_LCI)",true),
+                (new() {Brand="BMW",Series="3 Series",Variant="320d Touring xDrive",Code="G21",Phase="Facelift",Package="M Sport Package"},"3 Series 320d Touring M Sport (G21 LCI)",false),
+                (new() {Brand="Mercedes-Benz",Series="S-Class",Variant="S500 4MATIC",Code="W223"},"S-Class S 500 (W223)",true),
+                (new() {Brand="Mercedes-Benz",Series="G-Class",Variant="G500",Code="W463",Phase="3rd Facelift"},"G-Class G 500 (W463)",true),
+                (new() {Brand="Mercedes-Benz",Series="G-Class",Variant="G500",Code="W463A",Phase="Facelift"},"G-Class G 500 (W463A Facelift)",false),
+                (new() {Brand="Mercedes-AMG",Series="G-Class",Variant="G63 AMG",Code="W463A"},"G 63 (W463A)",true),
+                (new() {Brand="Mercedes-AMG",Series="G-Class",Variant="G63 AMG",Code="W463"},"G 63 (W463)",false),
+                (new() {Brand="Mercedes-Maybach",Series="S-Class",Variant="S580",Code="Z223"},"S-Class S 580 (Z223)",true)
+            };
+            foreach (var item in cases)
+            {
+                var decision=NamingGuideEngine.Generate(item.Car,state,guide);
+                Check(decision.Name==item.Expected && decision.ExistingDirectory==item.Existing,
+                    $"{item.Expected} -> {decision.Name} · {decision.Reason}");
+            }
+            return Task.CompletedTask;
+        });
+        test("Naming: existing endpoint selection requires compatible chassis, phase and full trim",()=> {
+            var state=new WorkspaceState();
+            var guide=Build(Area(),state,("Example","Club Roadster 200 (X1 2nd_Facelift)",null),
+                ("Example","Club Roadster 200 (X2 2nd_Facelift)",null),("Example","Club Roadster 300 (X1)",null));
+            CarIdentity Sample(string variant,string code,string phase)=>new() {Brand="Example",Series="Club Roadster",Variant=variant,Code=code,Phase=phase};
+            Check(NamingGuideEngine.Generate(Sample("Club Roadster 200","X1","2nd Facelift"),state,guide).ExistingDirectory);
+            Check(!NamingGuideEngine.Generate(Sample("Club Roadster 200","","2nd Facelift"),state,guide).ExistingDirectory);
+            Check(!NamingGuideEngine.Generate(Sample("Club Roadster 200","X1",""),state,guide).ExistingDirectory);
+            Check(!NamingGuideEngine.Generate(Sample("Club Roadster 250","X1","2nd Facelift"),state,guide).ExistingDirectory);
+            Check(!NamingGuideEngine.Generate(Sample("Club Roadster 200","X1","2nd Facelift"),state,guide,
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase) {"Club Roadster 200 (X2 2nd_Facelift)"}).ExistingDirectory);
+            return Task.CompletedTask;
+        });
         test("Naming: confirmed remember-name clicks enrich only real endpoints",()=> {
             var root=Area();
             Directory.CreateDirectory(Path.Combine(root,"Example","Roadster (X1)"));
@@ -62,10 +112,13 @@ static class NamingTests
             Check(unmatched.Name=="Special Roadster GT (1st)",unmatched.Name);
             return Task.CompletedTask;
         });
-        test("Naming: BMW uses LCI and never reintroduces a historical duplicated body phrase",()=> {
+        test("Naming: BMW reuses a unique historical directory while new variants use clean LCI format",()=> {
             var state=new WorkspaceState();var guide=Build(Area(),state,("BMW","6 Series Coupe Coupe (F13 Facelift)",new() { Brand="BMW",Series="6 Series",Variant="6 Series Coupe",Body="Coupe",Code="F13",Generation="3rd" }));
             var result=NamingGuideEngine.Generate(new() { Brand="BMW",Series="6 Series",Variant="6 Series Coupe",Body="Coupe",Generation="3rd",Code="F13",Phase="Facelift" },state,guide);
-            Check(result.Name=="6 Series Coupe (F13 LCI)",result.Name);Check(guide.Inventory.Single().Warning.Length>0);return Task.CompletedTask;
+            Check(result.Name=="6 Series Coupe Coupe (F13 Facelift)" && result.ExistingDirectory,result.Name);
+            var added=NamingGuideEngine.Generate(new() { Brand="BMW",Series="6 Series",Variant="650i Coupe Coupe",Code="F13",Phase="Facelift" },state,guide);
+            Check(added.Name=="6 Series 650i Coupe (F13 LCI)" && !added.ExistingDirectory,added.Name);
+            Check(guide.Inventory.Single().Warning.Length>0);return Task.CompletedTask;
         });
         test("Naming: model-specific observed facelift vocabulary is retained for brands beyond BMW",()=> {
             var state=new WorkspaceState();var guide=Build(Area(),state,("Alpina","B4 GT Gran Coupe (G26 LCI)",new() { Brand="Alpina",Series="B4",Variant="B4 GT Gran Coupe",Code="G26",Generation="2nd",Phase="Facelift" }));
@@ -153,7 +206,7 @@ static class NamingTests
             var state=new WorkspaceState();state.BrandFolders["Mercedes-Benz"]="Mercedes";
             var guide=Build(Area(),state,("Mercedes","Benz S500 4MATIC (W223)",new() { Brand="Mercedes-Benz",Series="S-Class",Variant="S 500 4MATIC",Code="W223",Generation="7th" }));
             var result=NamingGuideEngine.Generate(new() { Brand="Mercedes-Benz",Series="S-Class",Variant="S 500 4MATIC",Code="w223",Generation="7th",Body="Sedan" },state,guide);
-            Check(result.Name=="S-Class S500 (W223)",result.Name);
+            Check(result.Name=="S-Class S 500 (W223)",result.Name);
             Check(!NamingGuideEngine.Generate(new() { Brand="Mercedes-Benz",Series="S-Class",Variant="S 500 4MATIC Coupe",Code="W223",Generation="7th" },state,guide).Name.Contains("Coupe Coupe"));
             Check(NamingText.RemoveRepeatedBodyTerms("Evoque Convertible HSE Dynamic Convertible Black Pack")=="Evoque Convertible HSE Dynamic Black Pack");return Task.CompletedTask;
         });
@@ -238,9 +291,9 @@ static class NamingTests
             foreach(var row in guide.Inventory)
             {
                 var result=NamingGuideEngine.Generate(new() { Brand=row.Brand,Series=row.Family,Variant=row.Model,Code=row.Code,Phase=row.Phase },state,guide);
-                Check(!result.Name.Contains(".1") && !result.Name.Contains("Facelift"),result.Name);
-                if(row.Folder.Contains("Facelift") || row.Folder.Contains(".2")) Check(result.Name.Contains(".2"),result.Name);
+                Check(result.ExistingDirectory && result.Name==row.Folder,result.Name);
             }
+            Check(NamingGuideEngine.Generate(new() { Brand="Porsche",Series="911",Variant="911 Carrera GTS",Code="992.1" },state,guide).Name=="911 Carrera GTS (992)");
             Check(NamingGuideEngine.Generate(new() { Brand="Porsche",Series="911",Variant="911 Turbo 3.3",Code="930",Phase="Facelift" },state,guide).Name=="911 Turbo 3.3 (930)");
             var conflict=NamingGuideEngine.Generate(new() { Brand="Porsche",Series="911",Variant="911",Code="991.2",Phase="Pre-Facelift" },state,guide);
             Check(conflict.Name=="911 (991)" && conflict.Warnings.Count>0);return Task.CompletedTask;

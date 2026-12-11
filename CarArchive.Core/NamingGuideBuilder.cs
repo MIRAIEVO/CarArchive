@@ -52,7 +52,7 @@ public static class NamingGuideBuilder
                     foreach(var identity in sources.Select(item=>item.Identity))
                     {
                         var alias=NamingText.StripBrand(NamingText.FullModel(identity),identity.Brand);
-                        if(alias.Length>0) entry.Aliases.Add(alias);
+                        if(alias.Length>0 && DirectoryNaming.CompatibleAlias(brand,model,alias)) entry.Aliases.Add(alias);
                     }
                     entry.Aliases=entry.Aliases.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     if(split.Groups[1].Value!=NamingText.RemoveRepeatedBodyTerms(split.Groups[1].Value)) entry.Warning="历史名称含重复车身词，仅作为来源保留";
@@ -110,7 +110,10 @@ public static class NamingGuideBuilder
         var policy=NamingPolicies.For(entry.Brand,Mandatory);
         if(policy?.Suffix=="none") entry.Style="";
         else if(policy?.Suffix.Length>0) entry.Style=policy.Suffix;
-        if(brand=="audi") entry.Style=Regex.IsMatch(entry.Family,@"^A[4-8]$")?"{code} {phase}":"{generation} {phase}";
+        if(brand=="audi" && entry.Suffix.Length>0)
+            entry.Style=DirectoryNaming.AudiPlatform(entry.Family,entry.Model).Length>0 ||
+                entry.Family=="100" && Regex.IsMatch(entry.Code,@"^C[1-4]$",RegexOptions.IgnoreCase)
+                ?"{code} {phase}":"{generation} {phase}";
         if(brand=="bmw") entry.PhaseWord="LCI";
         if(brand=="rolls royce")
         {

@@ -70,7 +70,7 @@ public static class NamingGuideStore
         List<string[]> inventory = [ ["品牌目录","原始文件夹名","完整路径","车系","规范型号别名","原始后缀","原始代次","原始代号","指南代号","改款","有确认字段","警告","新规则示例","采用规则"] ];
         foreach(var e in guide.Inventory)
         {
-            var sample=new CarIdentity { Brand=e.Brand,Series=e.Family,Variant=e.Model,Generation=e.Generation,Code=e.Code.Length>0?e.Code:e.RawCode,Phase=e.Phase,Package=e.Package,ProductionYears=e.ProductionYears };
+            var sample=new CarIdentity { Brand=e.Brand,Series=e.Family,Variant=e.Model,Generation=e.Generation,Code=e.Code.Length>0?e.Code:e.RawCode,Phase=e.Phase,ProductionYears=e.ProductionYears };
             var decision=NamingGuideEngine.Generate(sample,state,guide);
             inventory.Add([e.Brand,e.Folder,e.Path,e.Family,string.Join(" | ",e.Aliases),e.Suffix,e.Generation,e.RawCode,e.Code,e.Phase,e.HasIdentity?"是":"否",e.Warning,decision.Name,decision.Reason]);
         }
@@ -79,6 +79,7 @@ public static class NamingGuideStore
         notes.AppendLine("统一：完整营销名称或完整型号（去品牌，保留已确认车型、套件、特别版，不拼接 Body）＋括号后缀。历史简称和品牌前缀不替换完整名称。\n括号按型号／车系／品牌指南选择代次、代号或年代。品牌缺省仅在至少三个车系各有两个以上实存目录且格式一致时建立，其余未收录车系使用默认代次，缺失不猜测。套件已确认且完整名称未包含时去重补齐。\n奔驰（含AMG/Maybach）、宝马、奥迪去驱动标记4MATIC、xDrive、quattro；保留Sport Quattro固有车名。\n911：996/997/991/992中改前为基础代号，中改后为.2，不再另加Facelift；其他早期代号保留，不强行追加.2。\n补充要求优先于历史格式；Phantom 使用 VII/VIII，其他现代劳斯莱斯用现代代次，其他老车用年份范围。\n命名指南.csv 为规则表；命名扫描清单.csv 覆盖每个实际目录；naming-guide.json 为运行数据（可备份编辑，重新扫描会重新生成）。\n");
         notes.AppendLine("记名样本与实存目录提炼的用词：BMW 数字车系保留 M Performance 车型的车系前缀，M Sport Package 简写为 M Sport；丰田 Crown 警车使用 Police Car；Fiat 500C 和 Ferrari 512 BB 等保留完整固有名称，去除重复分类词；Porsche Taycan 与 Mercedes EQE/EQS SUV 避免重复车系和车身；奔驰保留具体车型数字，Maybach GLS 600 保留空格；Ford Mustang 的不同车型归入同一车系。\n");
         notes.AppendLine("Audi 车型资料表：A4L、A8L、Q2L、Q5L 仍归基础车系；S/RS/SQ 按实际车系分列，燃油 S6 归 A6，TTS 与 TT RS 归 TT。A6、S6 e-tron 独立。代号栏沿用目录中的 B/C/D 代号或序数代次；中改栏使用 Facelift／序数＋Facelift，目录中的代次不当作改款序数。年份采用确认区间，只有同车系、同代号、同改款与相近车身的两条已填记录一致时才补单车缺失年份。全球限量无可靠输入时留空。\n");
+        notes.AppendLine("已有车型先按同品牌、完整型号及可核对的代号／代次、改款和年代匹配现存名称；有唯一身份的旧拼写仅用于定位原目录。新车型优先沿用车型、车系和品牌的格式。Audi A4–A8 的 B/C/D 代号也应用于 S 与 RS 同平台衍生车；A4/A6 家族的 Sedan 省略，e-tron 世代独立。BMW 数字车系前置 Series 名称，改款使用 LCI，M Sport Package 写作 M Sport。Mercedes-Benz 和 Mercedes-Maybach 保留 -Class 与型号数字前的空格，AMG 保留独立品牌徽标写法，如 C 63。Mercedes-Benz 的 W463 省略改款标签，和 W463A 保持区别。\n");
         foreach(var note in guide.Notes) notes.AppendLine($"## {note.Path}\n\n{note.Text}\n");
         foreach(var warning in guide.Warnings) notes.AppendLine("注意："+warning);
         WriteAtomic(Path.Combine(directory,"命名指南.csv"),Csv(ruleRows),true);

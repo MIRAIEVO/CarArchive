@@ -146,6 +146,20 @@ public sealed class GalleryView : Grid,IDisposable
                 }
             case "query":return await Task.Run(()=>c.Query(a),ct);
             case "thumb":return await Task.Run(()=>cache.Read(Media(library,S(a,"path")),a.TryGetProperty("large",out var big)&&big.GetBoolean(),ct),ct);
+            case "openFolder":
+            {
+                var brand=S(a,"brand");
+                var model=S(a,"model");
+                var directory=library;
+                if (model.Length>0)
+                    directory=LibraryPaths.Resolve(library,Path.Combine(LibraryPaths.Child("",brand),LibraryPaths.Child("",model)),2,2);
+                else if (brand.Length>0)
+                    directory=LibraryPaths.Resolve(library,LibraryPaths.Child("",brand),1,1);
+                LibraryPaths.NoLink(directory);
+                if (!Directory.Exists(directory)) throw new DirectoryNotFoundException("当前目录已移走或无法访问，请刷新图库。");
+                using var launched=Process.Start(new ProcessStartInfo(directory){UseShellExecute=true});
+                return null;
+            }
             case "open":Process.Start(new ProcessStartInfo(Media(library,S(a,"path"))){UseShellExecute=true});return null;
             case "pending":return await Task.Run(()=>jobs.Pending(library).Select(j=>new{id=j.Id,action=j.Action,count=j.Items.Count,done=j.Items.Count(x=>x.Phase=="done")}).ToArray());
         }

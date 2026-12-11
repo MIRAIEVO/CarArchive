@@ -5,26 +5,31 @@ namespace CarArchive.Core;
 public static class NamingGuideEngine
 {
     private static readonly NamingGuide Mandatory=new() { BrandPolicies=NamingPolicies.Standard() };
-    public static NamingDecision Generate(CarIdentity car,WorkspaceState state,NamingGuide? guide=null)
+    public static NamingDecision Generate(CarIdentity car,WorkspaceState state,NamingGuide? guide=null,IReadOnlySet<string>? activeFolders=null)
     {
         var warnings=new List<string>();
         var brand=BuiltInNamingGuide.ResolveBrand(car,state,guide ?? Mandatory);
         var policy=NamingPolicies.For(brand,guide ?? Mandatory) ?? NamingPolicies.For(brand,Mandatory);
-        var model=LatinText.English(NamingText.FullModel(car));
+        var rebuilt=guide?.Version>=NamingGuide.CurrentVersion;
+        var input=rebuilt?DirectoryNaming.NamingIdentity(car,brand):car;
+        var model=LatinText.English(NamingText.FullModel(input));
         var family=NamingText.Family(brand,car.Series,model);
         var generation=NamingText.Generation(car.Generation);
         if(generation.Length==0)warnings.Add("代次字段未确定，请补充明确的1st、2nd等世代信息");
         var code=NamingText.Clean(car.Code);
-        var phase=NamingText.Phase(car.Phase);
+        var observedPhase=NamingText.Phase(car.Phase);
+        var phase=observedPhase;
         if(RevisionEvidence.Warning(car) is { } revisionWarning)warnings.Add(revisionWarning);
         var years=NamingText.Years(car.ProductionYears);
         var brandKey=NamingText.Key(brand);
         var b=NamingText.PolicyBrand(brand);
+        if(rebuilt && NamingPolicies.CanonicalBrand(brand)=="mercedes benz" && code.Equals("W463",StringComparison.OrdinalIgnoreCase))
+            phase="";
         var entries=guide?.Index.Family(brandKey,family) ?? [];
         if(entries.Count==0 && guide is not null)
         {
             var aliasKey=NamingText.ModelKey(model);
-            var original=LatinText.English(NamingText.FullModel(car,false));
+            var original=LatinText.English(NamingText.FullModel(input,false));
             var originalKey=NamingText.ModelKey(original);
             var brandEntries=guide.Index.Brand(brandKey);
             var aliases=brandEntries.Where(e=>NamingText.ModelKey(e.Model)==aliasKey || e.Aliases.Any(alias=>NamingText.ModelKey(NamingText.StripBrand(alias,car.Brand))==aliasKey)).ToList();
@@ -39,6 +44,7 @@ public static class NamingGuideEngine
             }
             if(aliases.Select(e=>NamingText.Key(e.Family)).Distinct().Count()==1) { family=aliases[0].Family;entries=guide.Index.Family(brandKey,family); }
         }
+        var audiPlatform=DirectoryNaming.AudiPlatform(family,model);
         var codeSpellings=entries.Where(e=>code.Length>0 && NamingText.Key(e.Code)==NamingText.Key(code)).Select(e=>e.Code).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if(codeSpellings.Count==1) code=codeSpellings[0];
         var modelKey=NamingText.Key(model);
@@ -61,7 +67,7 @@ public static class NamingGuideEngine
             var mapped=(baseRows.Count>0?baseRows:aliasGeneration).GroupBy(e=>e.Generation).OrderByDescending(g=>g.Count()).ThenByDescending(g=>g.Max(e=>e.ConfirmationOrder)).FirstOrDefault()?.Key;
             var derivative=Regex.IsMatch(model,@"^(?:RS\s*\d|S\s*\d|RS\s*Q|SQ|TT\s*(?:RS|S)\b)",RegexOptions.IgnoreCase);
             if(mapped is not null) generation=mapped;
-            else if(derivative && !Regex.IsMatch(family,@"^A[4-8]$"))
+            else if(derivative && audiPlatform.Length==0)
             {
                 var confirmed=exact.Where(e=>e.Generation.Length>0 && e.Phase==phase &&
                     (generation.Length==0 || generation==e.Generation) &&
@@ -91,9 +97,9 @@ public static class NamingGuideEngine
         // Historical aliases select suffix policy only. They cannot shorten the full designation,
         // reintroduce a brand prefix, or discard verified trim/special-edition information.
 
-        if(b=="audi" && Regex.IsMatch(family,@"^A[4-8]$"))
+        if(b=="audi" && audiPlatform.Length>0)
         {
-            var expected=family is "A4" or "A5"?"B":family is "A6" or "A7"?"C":"D";
+            var expected=audiPlatform;
             var common=Regex.IsMatch(code,@"^"+expected+@"\d+$",RegexOptions.IgnoreCase)?code.ToUpperInvariant():"";
             if(common.Length==0)
             {
@@ -112,7 +118,12 @@ public static class NamingGuideEngine
         else if(b=="audi") { style="{generation} {phase}";reason+="；Audi 补充要求：基础车系代次"; }
 
         if(profile?.PhaseWord=="LCI") phase=phase.Replace("Facelift","LCI",StringComparison.Ordinal);
-        if(b=="bmw") { phase=phase.Replace("Facelift","LCI",StringComparison.Ordinal);reason+="；BMW 补充要求：LCI"; }
+        if(b=="bmw")
+        {
+            phase=phase.Replace("Facelift","LCI",StringComparison.Ordinal);
+            if(rebuilt && Regex.IsMatch(code,@"^(?:[A-Z]\d{2}[A-Z]?|[A-Z]{2}\d{1,2})$",RegexOptions.IgnoreCase)) style="{code} {phase}";
+            reason+="；BMW 补充要求：LCI";
+        }
         if(b=="rolls royce")
         {
             if(family.Equals("Phantom",StringComparison.OrdinalIgnoreCase))
@@ -185,6 +196,7 @@ public static class NamingGuideEngine
             var preferred=NamingText.Clean(Regex.Replace(model,@"\bCoupe\b"," ",RegexOptions.IgnoreCase));
             if(preferred!=model) { model=preferred;reason+="；McLaren 补充要求：省略 Coupe"; }
         }
+        if(rebuilt) model=DirectoryNaming.ApplyModel(model,brand,family);
         model=NamingText.RemoveRepeatedBodyTerms(model);
         var number=Regex.Match(generation,@"^\d+").Value;
         var roman=number.Length>0?NamingText.Roman(int.Parse(number)):"";
@@ -201,6 +213,13 @@ public static class NamingGuideEngine
         suffix=Regex.Replace(NamingText.Clean(suffix),@"\s+,",",").Trim(' ', ',');
         if(model.Length==0) { warnings.Add("完整型号为空，请人工补充");return new("",reason,warnings); }
         var generated=new NamingDecision(NamingService.CleanGeneratedName(LatinText.English(model+(suffix.Length>0?" ("+suffix+")":""))),reason,warnings);
+        if (rebuilt && guide is not null)
+        {
+            var directory=DirectoryNaming.Match(guide,brand,model,family,input,generation,code,observedPhase,years,activeFolders);
+            if(directory is null && NamingText.Phase(phase)!=observedPhase)
+                directory=DirectoryNaming.Match(guide,brand,model,family,input,generation,code,phase,years,activeFolders);
+            if(directory is not null) return new(directory.Folder,"按完整型号和已确认的代号、代次及阶段匹配现有目录",warnings) {ExistingDirectory=true};
+        }
         var remembered=LocalNamingLearning.ApplyExact(car,state,generated);
         // Explicit supplements cannot be bypassed by an old exact-name memory.
         if(policy?.Suffix.Length>0 || policy?.ModelConvention is "AMG" or "MercedesFullSeries" || policy?.ModelConvention=="Porsche" && family is "718" or "911" or "Cayman" or "Boxster")

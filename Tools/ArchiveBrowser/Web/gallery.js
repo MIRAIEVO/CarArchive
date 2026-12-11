@@ -523,6 +523,7 @@ async function draw(){
  ($("folderSearch")                    ).placeholder=brand?"搜索当前品牌车型":"搜索车型";
  $("heading").textContent=directorySearch?"车型搜索结果":model||brand||(media?"全部媒体":"品牌");
  $("brandCrumb").hidden=!brand;$("brandCrumb").textContent=brand;$("modelCrumb").textContent=model;
+ ($("openFolder")                     ).disabled=!state?.root;
  $("rename").hidden=!brand||!!directorySearch;$("pager").hidden=!media||!!directorySearch;
  const box=$("cards");
  if(directorySearch){await drawDirectoryMatches(box,directorySearch,rev);return;}
@@ -622,6 +623,7 @@ click("catalogEdit",async()=>{
 click("root",async()=>{if(await rpc("root")){history=[{brand:"",model:"",media:false,offset:0,top:0}];historyIndex=0;openLocation(history[0]);clip=null;seen="";await tick();}});click("settings",settings);
 click("home",()=>navigate(""));click("brandCrumb",()=>navigate(brand));click("refresh",async()=>{await rpc("refresh");catalogMemory=undefined;seen="";await tick();});
 click("prev",()=>{offset=Math.max(0,offset-pageSize);anchor=-1;return draw();});click("next",()=>{offset+=pageSize;anchor=-1;return draw();});click("paste",paste);
+click("openFolder",()=>rpc("openFolder",{brand,model}));
 click("rename",async()=>{const input=el("input")                    ;input.value=model||brand;const old=model?brand+"\\"+model:brand;
  if(await dialog("重命名目录",[input])&&input.value!==(model||brand))await change(async()=>{await rpc("rename",{path:old,name:input.value});if(model)model=input.value;else brand=input.value;});});
 click("closePreview",()=>($("preview")                     ).close());click("openFile",()=>rpc("open",{path:previewPath}));

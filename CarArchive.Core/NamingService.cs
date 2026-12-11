@@ -15,8 +15,10 @@ public sealed class NamingService
     public (string Name, string Reason) Suggest(CarIdentity identity, WorkspaceState state, IEnumerable<string> existing)
     {
         var guide=Guide is not null && (Guide.SourceRoot.Length==0 || Guide.SourceRoot.Equals(state.Settings.ArchiveRoot,StringComparison.OrdinalIgnoreCase))?Guide:BuiltInNamingGuide.Load();
-        var decision=NamingGuideEngine.Generate(identity,state,guide);var name=CleanGeneratedName(decision.Name);
-        var match = existing.FirstOrDefault(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase));
+        var names=existing.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var decision=NamingGuideEngine.Generate(identity,state,guide,names.Count>0?names:null);
+        var name=decision.ExistingDirectory?decision.Name:CleanGeneratedName(decision.Name);
+        var match = names.FirstOrDefault(s => string.Equals(s, name, StringComparison.OrdinalIgnoreCase));
         return (match ?? name, decision.Reason+(match is not null?"；匹配规范名称的已有目录":""));
     }
     public void Remember(CarIdentity identity, string folder, WorkspaceState state)

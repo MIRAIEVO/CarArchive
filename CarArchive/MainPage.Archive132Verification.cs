@@ -23,6 +23,9 @@ public sealed partial class MainPage
             File.Copy(source,existing);
             VM.State.Settings.ArchiveRoot=root;group.TargetBrand="BMW";group.FolderName="M3";RenderSelection();
             if(!OpenBrandButton.IsEnabled || !OpenModelButton.IsEnabled || ModelDirectoryPath()!=target || YearsEdit.Header?.ToString()!="生产年份" || WorldwideLimitEdit.Header?.ToString()!="限量")throw new Exception("Brand action or years label");
+            foreach (var button in new[]{ChooseArchiveRootButton,OpenBrandButton,OpenModelButton})
+                if (button.Width!=34 || button.Height!=34 || !button.CornerRadius.Equals(new CornerRadius(7)))
+                    throw new Exception("Archive directory buttons should share the rounded square style");
             var otherSource=await FixtureImageAsync(Path.Combine(directory,"other.jpg"),640,480);
             await VM.ImportAsync([otherSource],true,default);await VM.BackgroundImport;
             var other=VM.Selected!;

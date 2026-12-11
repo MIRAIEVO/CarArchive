@@ -1,7 +1,8 @@
 # 版本说明
 
-当前版本：[2.1](release-notes-v2.1.md)。完整变化见 [CHANGELOG](../../CHANGELOG.md)。
+当前版本：[2.1.1](release-notes-v2.1.1.md)。完整变化见 [CHANGELOG](../../CHANGELOG.md)。
 
+- [2.1.1](release-notes-v2.1.1.md)
 - [2.1](release-notes-v2.1.md)
 - [2.0.1](release-notes-v2.0.1.md)
 - [2.0](release-notes-v2.0.md)

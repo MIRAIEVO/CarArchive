@@ -6,7 +6,7 @@ namespace CarArchive.Core;
 
 public sealed class NamingGuide
 {
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 5;
     public int Version { get; set; } = CurrentVersion;
     private NamingGuideIndex? index;
     // A guide is a snapshot: rebuild/replace it when its sources change.
@@ -66,6 +66,7 @@ public sealed class NamingProfile
 }
 public sealed record NamingDecision(string Name, string Rule, IReadOnlyList<string> Warnings)
 {
+    public bool ExistingDirectory {get;init;}
     public string Reason => Rule + (Warnings.Count == 0 ? "" : "；" + string.Join("；", Warnings));
 }
 
