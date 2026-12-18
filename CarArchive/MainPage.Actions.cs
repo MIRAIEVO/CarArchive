@@ -217,20 +217,40 @@ public sealed partial class MainPage
         catch(OperationCanceledException) { }
         catch(Exception error){CrashJournal.Fault("Preview.Switch",error,owner);throw;}
     }
-    private async Task<BitmapImage> ReadPreviewBitmapAsync(string path,string? owner,int version,CancellationToken ct)
+    private readonly SemaphoreSlim previewDecodeGate=new(1,1);
+    private async Task<BitmapImage> ReadPreviewBitmapAsync(string path,string? owner,int version,CancellationToken ct,bool original=false)
     {
-        var file=await StorageFile.GetFileFromPathAsync(path);
-        using var stream=await file.OpenReadAsync();
-        ct.ThrowIfCancellationRequested();
-        var bitmap=new BitmapImage();
-        CrashJournal.Trace("Preview.Bitmap.Open",owner,version);
-        await bitmap.SetSourceAsync(stream);
-        ct.ThrowIfCancellationRequested();
-        return bitmap;
+        await previewDecodeGate.WaitAsync(ct);
+        try
+        {
+            var file=await StorageFile.GetFileFromPathAsync(path);
+            using var stream=await file.OpenReadAsync();
+            ct.ThrowIfCancellationRequested();
+            var bitmap=new BitmapImage();
+            if(original)
+            {
+                var decoder=await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+                ct.ThrowIfCancellationRequested();
+                stream.Seek(0);
+                if(Math.Max(decoder.OrientedPixelWidth,decoder.OrientedPixelHeight)>4096)
+                {
+                    if(decoder.OrientedPixelWidth>=decoder.OrientedPixelHeight)bitmap.DecodePixelWidth=4096;
+                    else bitmap.DecodePixelHeight=4096;
+                }
+            }
+            CrashJournal.Trace(original?"Preview.Original.Open":"Preview.Bitmap.Open",owner,version);
+            // Complete the native decode before disposing its stream, even on a group switch.
+            await bitmap.SetSourceAsync(stream);
+            ct.ThrowIfCancellationRequested();
+            CrashJournal.Trace("Preview.Bitmap.Decoded",owner,version);
+            return bitmap;
+        }
+        finally {previewDecodeGate.Release();}
     }
     private async Task ShowPhotoAsync(Photo? photo)
     {
         if(photo is not null && loadedPhotoId==photo.Id && (MainImage.Source is not null || previewLoading)) {DrawSavedCrop();return;}
+        ResetWheel();
         loadedPhotoId=photo?.Id??"";previewLoading=photo is not null;
         previewCancellation?.Cancel();previewCancellation?.Dispose();previewCancellation=new();var ct=previewCancellation.Token;
         var version=++previewVersion;

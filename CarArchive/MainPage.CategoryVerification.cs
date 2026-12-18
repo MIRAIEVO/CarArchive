@@ -39,6 +39,8 @@ public sealed partial class MainPage
             if(first.ManualName || first.FolderName!="Original manual name" || matches.Any(item=>item.DisplayName!=item.FolderName+" / "+item.BrandDirectory))
                 throw new Exception("Opening suggestions modified the group or changed the compact model/brand presentation.");
             CloseFolderSuggestions();OpenFolderSuggestions();await categoryRefresh;
+            // A cache hit no longer waits for a disk rescan. Wait for the native Closed callback.
+            for(int frame=0;frame<40 && !SuggestionOpen(FolderEdit);frame++)await Task.Delay(16);
             if(!SuggestionOpen(FolderEdit)) throw new Exception("Reopening suggestions without editing input failed.");
             CloseFolderSuggestions();RenderSelection();
             var chosen=categoryItems.First(item=>item.BrandDirectory=="Benz" && item.Exists);

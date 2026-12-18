@@ -68,6 +68,42 @@ public static class CategoryCatalogService
         return new(items.Values.ToArray(), warnings,brands.Order(StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
+    private sealed record SavedCatalog(string Root,Dictionary<string,string[]> Folders);
+
+    public static CategoryCatalogResult? ReadCache(string file,string root)
+    {
+        try
+        {
+            if(!File.Exists(file))return null;
+            var data=System.Text.Json.JsonSerializer.Deserialize<SavedCatalog>(File.ReadAllText(file));
+            if(data?.Folders==null || !string.Equals(root,data.Root,StringComparison.OrdinalIgnoreCase))return null;
+            var items=new List<CategorySuggestion>();
+            foreach(var (brand,folders) in data.Folders)
+            {
+                if(folders==null || NamingService.SafeSegment(brand)!=brand)return null;
+                foreach(var name in folders)
+                {
+                    if(string.IsNullOrWhiteSpace(name) || NamingService.SafeSegment(name)!=name)return null;
+                    items.Add(new(brand,name,Path.Combine(root,brand,name),true));
+                }
+            }
+            return new(items,[],data.Folders.Keys.ToArray());
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException){return null;}
+    }
+
+    public static void SaveCache(string file,string root,CategoryCatalogResult catalog)
+    {
+        try
+        {
+            var items=catalog.Items.ToLookup(i=>i.BrandDirectory,i=>i.FolderName,StringComparer.OrdinalIgnoreCase);
+            var data=new SavedCatalog(root,(catalog.BrandDirectories??[]).ToDictionary(b=>b,b=>items[b].ToArray()));
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            NamingGuideStore.WriteAtomic(file,System.Text.Json.JsonSerializer.Serialize(data),false);
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){CrashJournal.Fault("Catalog.Cache",ex);}
+    }
+
     public static IReadOnlyList<CategorySuggestion> Match(IEnumerable<CategorySuggestion> items, string query,
         string currentBrand, int limit = 20)
     {

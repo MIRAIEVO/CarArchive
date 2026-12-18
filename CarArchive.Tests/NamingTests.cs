@@ -14,6 +14,29 @@ static class NamingTests
     }
     public static void Register(Action<string,Func<Task>> test)
     {
+        test("2.1.2 offline catalog and imported rootless guide",()=>{
+            var root=Area();var cache=Path.Combine(root,"suggestions.json");
+            Directory.CreateDirectory(Path.Combine(root,"Audi","A4"));
+            CategoryCatalogService.SaveCache(cache,root,CategoryCatalogService.Scan(root));
+            Directory.Move(Path.Combine(root,"Audi"),Path.Combine(root,"Hidden"));
+            Check(CategoryCatalogService.ReadCache(cache,root)?.Items.Single().FolderName=="A4");
+            Check(CategoryCatalogService.ReadCache(cache,root+"2")==null);
+            File.WriteAllText(cache,"{");Check(CategoryCatalogService.ReadCache(cache,root)==null);
+            File.WriteAllText(Path.Combine(root,"naming-guide.json"),JsonSerializer.Serialize(new NamingGuide(),StateStore.Json));
+            try { NamingGuideStore.Load(root,root); throw new Exception("Rootless guide accepted"); }catch(InvalidDataException){}
+            return Task.CompletedTask;
+        });
+        test("2.1.2 German divisions and options",()=>{
+            var state=new WorkspaceState();
+            Check(BuiltInNamingGuide.ResolveBrand(new(){Brand="Maybach",Code="V240"},state)=="Maybach");
+            Check(BuiltInNamingGuide.ResolveBrand(new(){Brand="BMW M"},state)=="BMW");
+            Check(BuiltInNamingGuide.ResolveBrand(new(){Brand="Audi Sport"},state)=="Audi");
+            var guide=Build(Area(),state,("Alpina","B3 GT Touring (G21)",null));
+            var decision=NamingGuideEngine.Generate(new(){Brand="BMW Alpina",Series="B3",Variant="B3 GT Touring",Code="G21",Phase="Facelift"},state,guide);
+            Check(decision.Name=="B3 GT Touring (G21 LCI)",decision.Name);
+            Check(IdentityFieldContract.Instructions.Contains("third-party kits"));
+            return Task.CompletedTask;
+        });
         test("Naming: rebuilt guide distinguishes archive names from invariant new-variant rules",()=> {
             var state=new WorkspaceState();
             var guide=Build(Area(),state,

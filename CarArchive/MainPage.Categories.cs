@@ -17,6 +17,13 @@ public sealed partial class MainPage
     private int categoryVersion;
     private Task categoryRefresh = Task.CompletedTask;
     private int archiveCatalogRevision;
+    private long lastCatalogScan;
+    private void RefreshSuggestionsIfStale()
+    {
+        if(categorySignature!=CategorySignature() ||
+            (categoryRefresh.IsCompleted && Environment.TickCount64-lastCatalogScan>60000))
+            _=RefreshCategoryCatalogAsync(true);
+    }
 
     private async Task ScheduleArchiveCatalogRefreshAsync()
     {
@@ -42,6 +49,7 @@ public sealed partial class MainPage
         var version = ++categoryVersion;
         var root = VM.State.Settings.ArchiveRoot;
         var guide=VM.Naming.Guide;
+        lastCatalogScan=Environment.TickCount64;
         if (changed)
         {
             categoryItems = [];
@@ -56,22 +64,45 @@ public sealed partial class MainPage
         {
             try
             {
-                var (result,search,brands,brandIndex,folders) = await Task.Run(() =>
+                if(string.IsNullOrWhiteSpace(root))return;
+                var cache=Path.Combine(NamingGuideStore.DirectoryFor(ViewModels.MainViewModel.DataDirectory,root),"suggestions.json");
+                if(categoryItems.Count==0 && brandItems.Count==0)
                 {
-                    var catalog=CategoryCatalogService.Scan(root,ct);
-                    var brands=(catalog.BrandDirectories ?? []).Select(name=>new CategorySuggestion(name,name,Path.Combine(root,name),true)).ToArray();
-                    var folders=catalog.Items.Where(item=>item.Exists).GroupBy(item=>item.BrandDirectory,StringComparer.OrdinalIgnoreCase)
-                        .ToDictionary(group=>group.Key,group=>group.Select(item=>item.FolderName).OrderBy(name=>name,StringComparer.OrdinalIgnoreCase).ToArray(),StringComparer.OrdinalIgnoreCase);
-                    return (catalog,new CategorySearchIndex(catalog.Items,guide),brands,new CategorySearchIndex(brands),folders);
-                }, ct);
-                if (categoryClosed || ct.IsCancellationRequested || version != categoryVersion) return;
-                categoryItems = result.Items;
-                categoryFolders=folders;
-                categorySearch=search;brandItems=brands;brandSearch=brandIndex;
-                UpdateExistingCategories();
-                if (folderSuggestionsActive && InputFocused(FolderEdit)) UpdateFolderSuggestions();
-                if(brandSuggestionsActive && InputFocused(TargetBrandEdit)) UpdateBrandSuggestions();
-                if (result.Warnings.Count > 0) VM.Status = string.Join("；", result.Warnings.Take(3));
+                    var saved=await Task.Run(()=>CategoryCatalogService.ReadCache(cache,root),ct);
+                    if(saved!=null)await PublishAsync(saved);
+                }
+                ct.ThrowIfCancellationRequested();
+                var live=await Task.Run(()=>
+                {
+                    if(!Directory.Exists(root))return null;
+                    var snapshot=CategoryCatalogService.Scan(root,ct);
+                    if(snapshot.Warnings.Count==0 && Directory.Exists(root))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        CategoryCatalogService.SaveCache(cache,root,snapshot);
+                        return snapshot;
+                    }
+                    return null;
+                },ct);
+                if(live!=null)await PublishAsync(live);
+                async Task PublishAsync(CategoryCatalogResult catalog)
+                {
+                    var (result,search,brands,brandIndex,folders) = await Task.Run(() =>
+                    {
+
+                        var brands=(catalog.BrandDirectories ?? []).Select(name=>new CategorySuggestion(name,name,Path.Combine(root,name),true)).ToArray();
+                        var folders=catalog.Items.Where(item=>item.Exists).GroupBy(item=>item.BrandDirectory,StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(group=>group.Key,group=>group.Select(item=>item.FolderName).OrderBy(name=>name,StringComparer.OrdinalIgnoreCase).ToArray(),StringComparer.OrdinalIgnoreCase);
+                        return (catalog,new CategorySearchIndex(catalog.Items,guide),brands,new CategorySearchIndex(brands),folders);
+                    }, ct);
+                    if (categoryClosed || ct.IsCancellationRequested || version != categoryVersion) return;
+                    categoryItems = result.Items;
+                    categoryFolders=folders;
+                    categorySearch=search;brandItems=brands;brandSearch=brandIndex;
+                    UpdateExistingCategories();
+                    if (folderSuggestionsActive && InputFocused(FolderEdit)) UpdateFolderSuggestions();
+                    if(brandSuggestionsActive && InputFocused(TargetBrandEdit)) UpdateBrandSuggestions();
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception error)
@@ -83,25 +114,47 @@ public sealed partial class MainPage
         }
     }
 
+    private int suggestionRequest;
     private void CloseFolderSuggestions()
     {
+        ++suggestionRequest;
         folderSuggestionsActive = false;
         suggestionsGroupId = null;
         CloseSuggestionSurface(FolderEdit);
     }
 
-    private void UpdateFolderSuggestions()
+    private async void UpdateFolderSuggestions()
     {
         if (displayed?.Editable != true || displayed != VM.Selected) { CloseFolderSuggestions(); return; }
         if (string.IsNullOrWhiteSpace(FolderEdit.Text)) { CloseFolderSuggestions(); return; }
-        var matches = categorySearch.Match(FolderEdit.Text, TargetBrandEdit.Text);
-        suggestionsGroupId = displayed.Id;
-        PresentSuggestions(FolderEdit,matches);
+        var request=++suggestionRequest;
+        var owner=displayed;
+        var index=categorySearch;
+        var query=FolderEdit.Text;
+        var brand=TargetBrandEdit.Text;
+        try
+        {
+            if(!index.TryRecent(query,brand,out var matches))
+            {
+                if(categoryItems.Count>500)
+                {
+                    await Task.Delay(25);
+                    if(request!=suggestionRequest || categoryClosed)return;
+                    matches=await Task.Run(()=>index.Match(query,brand));
+                }
+                else matches=index.Match(query,brand);
+            }
+            if(categoryClosed || request!=suggestionRequest || owner!=displayed || owner!=VM.Selected ||
+                !owner.Editable || index!=categorySearch || FolderEdit.Text!=query || TargetBrandEdit.Text!=brand)return;
+            suggestionsGroupId=owner.Id;
+            PresentSuggestions(FolderEdit,matches);
+        }
+        catch(Exception ex){CrashJournal.Fault("Catalog.Match",ex,owner.Id);}
     }
     private void OpenFolderSuggestions()
     {
         if(!initialized || rendering || displayed?.Editable!=true || displayed!=VM.Selected) return;
-        CloseBrandSuggestions();folderSuggestionsActive=true;UpdateFolderSuggestions();_=RefreshCategoryCatalogAsync(true);
+        CloseBrandSuggestions();folderSuggestionsActive=true;UpdateFolderSuggestions();RefreshSuggestionsIfStale();
     }
 
     private void Folder_Changed(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -147,8 +200,8 @@ public sealed partial class MainPage
     private void ApplyCategory(CategorySuggestion suggestion)
     {
         if (displayed?.Editable != true || displayed != VM.Selected) return;
-        var target=Path.Combine(VM.State.Settings.ArchiveRoot,suggestion.BrandDirectory,suggestion.FolderName);
-        if(!suggestion.Exists || !Directory.Exists(target))
+        if(!suggestion.Exists || categorySignature!=CategorySignature() ||
+            !categoryFolders.TryGetValue(suggestion.BrandDirectory,out var known) || !known.Contains(suggestion.FolderName))
         {
             CloseFolderSuggestions();VM.Status="该分类目录已不存在，请重新选择。";_=RefreshCategoryCatalogAsync(true);return;
         }

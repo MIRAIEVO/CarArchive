@@ -3,7 +3,7 @@ using CarArchive.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Storage;
+
 namespace CarArchive;
 public sealed partial class MainPage
 {
@@ -11,9 +11,43 @@ public sealed partial class MainPage
     private void Preview_WheelChanged(object sender,Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         if(currentPhoto is null || PhotoService.IsVideo(currentPhoto)&&VideoPlayer.Visibility==Visibility.Visible) return;
-        PreviewZoom.Focus(FocusState.Pointer);var point=e.GetCurrentPoint(PreviewZoom);var delta=point.Properties.MouseWheelDelta;
-        var next=(float)(PreviewZoom.ZoomFactor*Math.Pow(1.2,delta/120d));var anchor=ZoomAnchor.At(PreviewZoom.HorizontalOffset,PreviewZoom.VerticalOffset,PreviewZoom.ZoomFactor,next,point.Position.X,point.Position.Y,PreviewHost.ActualWidth,PreviewHost.ActualHeight,PreviewZoom.ViewportWidth,PreviewZoom.ViewportHeight);
-        PreviewZoom.ChangeView(anchor.X,anchor.Y,anchor.Zoom,true);e.Handled=true;
+        e.Handled=true;
+        if(categoryClosed || !PreviewHost.IsHitTestVisible || drawing) return;
+        var point=e.GetCurrentPoint(PreviewZoom);
+        QueueWheel(point.Position.X,point.Position.Y,point.Properties.MouseWheelDelta);
+    }
+    private void QueueWheel(double x,double y,int delta)
+    {
+        wheelX=x;wheelY=y;
+        wheelDelta=Math.Clamp(wheelDelta+delta,-1800,1800);
+        if(wheelQueued)return;
+        wheelQueued=true;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering+=ApplyWheel;
+    }
+
+    private int wheelDelta;
+    private double wheelX,wheelY;
+    private bool wheelQueued;
+    private void ResetWheel()
+    {
+        if(wheelQueued) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering-=ApplyWheel;
+        wheelQueued=false;wheelDelta=0;
+    }
+    private void ApplyWheel(object? sender,object args)
+    {
+        var delta=wheelDelta;
+        ResetWheel();
+        if(categoryClosed || !PreviewZoom.IsLoaded || !PreviewHost.IsHitTestVisible || drawing || delta==0)return;
+        try
+        {
+            var old=PreviewZoom.ZoomFactor;
+            var anchor=ZoomAnchor.At(PreviewZoom.HorizontalOffset,PreviewZoom.VerticalOffset,old,
+                (float)(old*Math.Pow(1.2,delta/120d)),wheelX,wheelY,PreviewHost.ActualWidth,PreviewHost.ActualHeight,PreviewZoom.ViewportWidth,PreviewZoom.ViewportHeight);
+            if(anchor.Zoom==old || !double.IsFinite(anchor.X+anchor.Y))return;
+            CrashJournal.Trace("Preview.Zoom",displayed?.Id,(int)(anchor.Zoom*100));
+            PreviewZoom.ChangeView(anchor.X,anchor.Y,anchor.Zoom,true);
+        }
+        catch(Exception error){CrashJournal.Fault("Preview.Wheel",error,displayed?.Id);}
     }
     private async void VideoCrop_Click(object sender,RoutedEventArgs e) { if(currentPhoto is {} photo && PhotoService.IsVideo(photo)) await CaptureVideoFrameAsync(); }
     private void CapturePreviewVideoPosition()
@@ -29,22 +63,23 @@ public sealed partial class MainPage
         MainImage.Source=new BitmapImage(new System.Uri(path));MainImage.Visibility=Visibility.Visible;VideoPlayer.Visibility=Visibility.Collapsed;DrawSavedCrop();
     }
     private string? originalPreviewId;
-    private bool originalPreviewLoading;
+    private int zoomLoadingVersion=-1;
     private async void PreviewZoom_Changed(object sender,ScrollViewerViewChangedEventArgs e)
     {
-        if(e.IsIntermediate || !PreviewHost.IsHitTestVisible || PreviewZoom.ZoomFactor<=1 || currentPhoto is not { } photo || PhotoService.IsVideo(photo) || originalPreviewId==photo.Id || originalPreviewLoading) return;
-        originalPreviewLoading=true;
+        if(e.IsIntermediate || !PreviewHost.IsHitTestVisible || PreviewZoom.ZoomFactor<=1 || currentPhoto is not { } photo || PhotoService.IsVideo(photo) || originalPreviewId==photo.Id || zoomLoadingVersion==previewVersion || categoryClosed) return;
+        zoomLoadingVersion=previewVersion;
         var version=previewVersion;var token=previewCancellation?.Token??default;
         try
         {
-            var file=await StorageFile.GetFileFromPathAsync(photo.Path);using var stream=await file.OpenReadAsync();
-            token.ThrowIfCancellationRequested();var image=new BitmapImage();await image.SetSourceAsync(stream).AsTask(token);
+            await Task.Delay(100,token);
+            if(version!=previewVersion || PreviewZoom.ZoomFactor<=1 || categoryClosed)return;
+            var image=await ReadPreviewBitmapAsync(photo.Path,displayed?.Id,version,token,true);
             while(drawing && version==previewVersion)await Task.Delay(16,token);
             if(version==previewVersion && currentPhoto?.Id==photo.Id && PreviewZoom.ZoomFactor>1)
             {MainImage.Source=image;originalPreviewId=photo.Id;DrawSavedCrop();}
         }
         catch(OperationCanceledException) { }
         catch(System.Exception error) { CrashJournal.Fault("Preview.ZoomDecode",error);if(version==previewVersion)VM.Status="原图缩放不可用："+error.Message; }
-        finally{originalPreviewLoading=false;}
+        finally{if(zoomLoadingVersion==version)zoomLoadingVersion=-1;}
     }
 }

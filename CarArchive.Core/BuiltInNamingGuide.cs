@@ -27,6 +27,14 @@ public static class BuiltInNamingGuide
     public static string ResolveBrand(CarIdentity car,WorkspaceState state,NamingGuide? guide=null)
     {
         var brand=car.Brand;
+        var division=NamingText.Key(brand);
+        if(division is "audi sport" or "audi sport gmbh")brand="Audi";
+        if(division is "bmw m" or "bmw m gmbh")brand="BMW";
+        if(division=="bmw alpina" || (division=="bmw" && Regex.IsMatch(car.OfficialName,@"^(BMW )?ALPINA\b",RegexOptions.IgnoreCase)))brand="Alpina";
+        if(NamingText.PolicyBrand(brand)=="mercedes" &&
+            (Regex.IsMatch(car.Code.Trim(),@"^[WV]240$",RegexOptions.IgnoreCase) ||
+             (division=="maybach" && Regex.IsMatch(car.Variant,@"^(Maybach )?(57|62)\b",RegexOptions.IgnoreCase))))
+            return "Maybach";
         if(NamingText.PolicyBrand(brand)=="mercedes")
         {
             // Only explicit, confirmed marketing prefixes/sub-brands select a performance division.

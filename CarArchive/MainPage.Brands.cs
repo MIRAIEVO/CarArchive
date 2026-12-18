@@ -16,7 +16,7 @@ public sealed partial class MainPage
     private void OpenBrandSuggestions()
     {
         if(!initialized || rendering || displayed?.Editable!=true || displayed!=VM.Selected) return;
-        CloseFolderSuggestions();brandSuggestionsActive=true;UpdateBrandSuggestions();_=RefreshCategoryCatalogAsync(true);
+        CloseFolderSuggestions();brandSuggestionsActive=true;UpdateBrandSuggestions();RefreshSuggestionsIfStale();
     }
     private void UpdateBrandSuggestions()
     {
@@ -39,7 +39,7 @@ public sealed partial class MainPage
     private void ChooseBrand(CategorySuggestion suggestion)
     {
         if(rendering || displayed?.Editable!=true || displayed!=VM.Selected || brandsGroupId!=displayed.Id || !brandItems.Contains(suggestion)) return;
-        if(categorySignature!=CategorySignature() || !Directory.Exists(Path.Combine(VM.State.Settings.ArchiveRoot,suggestion.BrandDirectory)))
+        if(categorySignature!=CategorySignature())
         { CloseBrandSuggestions();_=RefreshCategoryCatalogAsync(true);return; }
         var before=VM.CaptureEdits([displayed]);FlushEditor();displayed.TargetBrand=suggestion.BrandDirectory;displayed.ManualTargetBrand=true;VM.MarkTouched(displayed);
         rendering=true;try { TargetBrandEdit.Text=suggestion.BrandDirectory;UpdateExistingCategories();UpdateTargetPath(); }finally { rendering=false; }

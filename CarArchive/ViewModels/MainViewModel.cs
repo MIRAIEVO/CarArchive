@@ -204,8 +204,22 @@ public sealed partial class MainViewModel : Observable
             if(report.Status==VerificationStatus.Incomplete) throw new IOException(report.Error);
             return;
         }
+        foreach(var photo in photos.Where(p=>string.IsNullOrWhiteSpace(p.Path)))
+        {
+            var source=photo.OriginalPath;
+            if(string.IsNullOrWhiteSpace(source) || !Path.IsPathFullyQualified(source) || !await Task.Run(()=>File.Exists(source),ct))
+                throw new IOException("照片缺少有效源路径，请重新导入该照片。");
+            photo.Path=source;
+        }
         var result=await Recognition.RecognizeAsync(photos,settings,false,ct);
-        ct.ThrowIfCancellationRequested();await PrepareNamingGuideAsync();ct.ThrowIfCancellationRequested();
+        ct.ThrowIfCancellationRequested();
+        try { await PrepareNamingGuideAsync(); }
+        catch(Exception ex) when(ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
+        {
+            CrashJournal.Fault("Naming.RecognitionFallback",ex,group.Id);
+            Naming.Guide=BuiltInNamingGuide.Load();
+        }
+        ct.ThrowIfCancellationRequested();
         ApplyRecognitionResult(group,result);
         group.State="AI识别完成";
         SaveGroup(group);

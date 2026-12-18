@@ -219,3 +219,9 @@ Codex 负责归档目录按钮样式、命名指南重建、车型匹配回归�
 Codex 负责归档区三个按钮的圆角正方形样式、图库「打开路径」、隔离验证和 GitHub 发布。
 - 核心回归 220/220。便携包解压启动后，三个归档目录按钮在测试窗口中等宽等高。实际 WebView2 及资源管理器验证了图库、品牌、车型三层打开路径和相邻按钮样式。
 - 发布资产位于 artifacts/release-v2.1.1，GitHub 标签 v2.1.1。
+
+## 2.1.2 Codex 负责预览、路径、目录缓存、提示词、命名指南、品牌图标、测试与发布。
+- 2.1.1 两例 Microsoft.UI.Xaml.dll 0xC000027B 均在切换预览附近，未取得原生栈。合并滚轮、串行解码，限制原图预览长边。修复离线指南空根路径，增加目录快照和查询缓存。
+- dotnet run --project CarArchive.Tests -c Release --no-restore 通过 222/222。Debug --verify-no-flash 720 个合成滚轮输入与 240 次切换通过，--verify-categories 7 项通过。未调用 AI API。
+- refresh-shipped 重建 232 品牌 4923 目录，4921 条模拟输入匹配，两条历史重复写法另有规范目录。新增 7 个当前目录标识和 30 个备用标识。Yuratakuya 为自制文字标。
+- scripts/Package-Portable.ps1 -Version 2.1.2 -OutputDirectory artifacts/release-v2.1.2-final -NoRestore。三包和校验文件，标签 v2.1.2。

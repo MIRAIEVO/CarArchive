@@ -16,6 +16,8 @@ internal static class DirectoryNaming
 
     public static string AudiModel(string model)
     {
+        model=Regex.Replace(model,@"^RS\s*Q\s*(\d)","RS Q$1",IgnoreCase);
+        model=Regex.Replace(model,@"^SQ\s+(\d)","SQ$1",IgnoreCase);
         model=Regex.Replace(model,@"\bRS\s+(\d)","RS$1",IgnoreCase);
         model=Regex.Replace(model,@"\b([AS]\d)\s+L\b","$1L",IgnoreCase);
         if (Regex.IsMatch(model,@"^(?:A|S|RS)[46]L?(?:\s|$)",IgnoreCase))
@@ -131,7 +133,9 @@ internal static class DirectoryNaming
             var entryKey=NamingText.Key(entry.Model);
             var exactWords=entryKey==NamingText.Key(model);
             var exactRaw=rawKeys.Contains(entryKey) || entryKey==NamingText.Key(original);
-            var score=(codeMatches?64:0)+(generationMatches?16:0)+(yearMatches?8:0)+(exactRaw?32:0)+(exactWords?4:0)+
+            var literal=entry.Suffix.Length>0 ? entry.Folder.Split(" (")[0] : entry.Folder;
+            var explicitSpelling=rawKeys.Contains(NamingText.Key(literal)) && NamingText.Key(literal)!=entryKey;
+            var score=(explicitSpelling?8:0)+(codeMatches?64:0)+(generationMatches?16:0)+(yearMatches?8:0)+(exactRaw?32:0)+(exactWords?4:0)+
                 (generationMatches && entry.Code.Length==0?2:0)+(NamingText.Key(entry.Family)==NamingText.Key(family)?1:0)-
                 (entry.Warning.Contains("重复",StringComparison.Ordinal)?1:0);
             matches.Add((entry,score));

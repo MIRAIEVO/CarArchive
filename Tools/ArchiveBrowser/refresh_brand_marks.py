@@ -19,6 +19,8 @@ CATALOGUE="https://raw.githubusercontent.com/filippofilip95/car-logos-dataset/v2
 SIMPLE="https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/"
 # Selected manufacturer sites. The HTML on these pages supplies the current mark.
 SITES={
+ "Toyota Auto Body":"https://www.toyota-body.co.jp/","Yanmar":"https://www.yanmar.com/global/",
+ "Vespa":"https://www.vespa.com/","Vanderhall":"https://vanderhallusa.com/",
  "ADILITY":"https://adility.co.jp/","AIM":"https://www.aim-info.co.jp/","Applied EV":"https://www.appliedev.com/",
  "AtoZ":"https://atozcamp.com/","Beck":"https://www.beckspeedster.com/","Beijing":"https://www.beijingauto.com.cn/",
  "Bronx":"https://www.bronx-cycles.com/","Can-Am":"https://can-am.brp.com/","DeLorean":"https://delorean.com/",
@@ -56,6 +58,7 @@ CURATED={
  "lexus":("https://www.lexus.eu/","https://www.lexus.eu/","inline logo"),
 }
 RESERVE_BRANDS=(
+ "ABT","AC","Arcfox","Aspark","Audi Sport","BMW M","Aurus","BAC","Bertone","Carlsson","DAF","DKW","DeSoto","Ginetta","Gumpert","Horch","Hispano Suiza","Czinger","Donkervoort","Bizzarrini","9ff","Aixam","Autobacs","Geometry","Alvis","Auburn","Edsel","Byton","Dartz","Canoo",
  "Aion","Aiways","AMC","Ariel","Ascari","Austin","Autobianchi","Borgward","BSA","Buick","Caterpillar",
  "Century","CFMoto","Cupra","Dacia","Daewoo","De Tomaso","Duesenberg","Eagle","Faraday Future","Freightliner",
  "GAC Aion","GAZ","Genesis","Geo","Hennessey","Holden","Hudson","Husqvarna","Indian Motorcycle","Ineos",
@@ -269,7 +272,7 @@ def main():
         entries={}
     active=sorted((p.name for p in args.archive.iterdir() if p.is_dir()),key=str.casefold)
     active_keys={key(name) for name in active}
-    queued=[name for name in active if not args.reserve_and_curated or key(name) in CURATED]
+    queued=[name for name in active if not args.reserve_and_curated or key(name) in CURATED or not old.get(name)]
     known_keys={key(name) for name in old}
     reserves=[name for name in RESERVE_BRANDS if key(name) not in active_keys and key(name) not in known_keys]
     names=queued+reserves

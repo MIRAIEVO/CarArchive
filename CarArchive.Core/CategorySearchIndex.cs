@@ -26,7 +26,24 @@ public sealed partial class CategorySearchIndex
         }).ToArray();
         vocabulary=entries.SelectMany(e=>e.Candidates.Concat(e.Aliases)).Where(w=>w.Length>=2).ToHashSet(StringComparer.Ordinal);
     }
+    private readonly Dictionary<(string,string),IReadOnlyList<CategorySuggestion>> recent=new();
+    public bool TryRecent(string query,string brand,out IReadOnlyList<CategorySuggestion> matches)
+    {
+        lock(recent)return recent.TryGetValue((query,brand),out matches!);
+    }
     public IReadOnlyList<CategorySuggestion> Match(string query,string currentBrand,int limit=20)
+    {
+        if(limit!=20)return Search(query,currentBrand,limit);
+        if(TryRecent(query,currentBrand,out var matches))return matches;
+        matches=Search(query,currentBrand,limit);
+        lock(recent)
+        {
+            if(recent.Count>=64)recent.Remove(recent.Keys.First());
+            recent[(query,currentBrand)]=matches;
+        }
+        return matches;
+    }
+    private IReadOnlyList<CategorySuggestion> Search(string query,string currentBrand,int limit)
     {
         if(limit<=0) return [];
         var normalized=Normalize(query);var tokens=normalized.Split(' ',StringSplitOptions.RemoveEmptyEntries).SelectMany(Segment).Distinct().ToArray();var brand=NamingText.Key(currentBrand);

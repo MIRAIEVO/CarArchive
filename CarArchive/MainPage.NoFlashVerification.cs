@@ -15,6 +15,13 @@ public sealed partial class MainPage
   {
    var a=await FixtureImageAsync(Path.Combine(directory,"portrait.jpg"),800,1600);await VM.ImportAsync([a],true,default);await VM.BackgroundImport;var first=VM.Selected!;RenderSelection();await Task.Delay(600);
    var b=await FixtureImageAsync(Path.Combine(directory,"landscape.jpg"),1600,800);await VM.ImportAsync([b],true,default);await VM.BackgroundImport;var second=VM.Selected!;RenderSelection();await Task.Delay(600);
+   for(int frame=0;frame<60;frame++)
+   {
+       for(int i=0;i<12;i++)QueueWheel(120,120,frame%2==0?120:-120);
+       await NextLayoutFrameAsync();
+   }
+   await Task.Delay(180);
+   Check(!wheelQueued && PreviewZoom.ZoomFactor is >=1 and <=8,"720 wheel samples drained with bounded zoom");
    PreviewZoom.ChangeView(120,180,2.5f,true);await Task.Delay(220);
    var oldZoom=PreviewZoom.ZoomFactor;var oldX=PreviewZoom.HorizontalOffset;var oldY=PreviewZoom.VerticalOffset;
    Check(oldZoom>1&&oldX>0&&oldY>0,"The original viewport is zoomed and panned");

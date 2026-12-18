@@ -12,6 +12,16 @@ public static class NamingGuideEngine
         var policy=NamingPolicies.For(brand,guide ?? Mandatory) ?? NamingPolicies.For(brand,Mandatory);
         var rebuilt=guide?.Version>=NamingGuide.CurrentVersion;
         var input=rebuilt?DirectoryNaming.NamingIdentity(car,brand):car;
+        if(!brand.Equals(input.Brand,StringComparison.OrdinalIgnoreCase) &&
+            NamingText.Key(input.Brand) is "bmw m" or "bmw m gmbh" or "audi sport" or "audi sport gmbh" or "bmw alpina")
+        {
+            var normalized=input.Clone();
+            normalized.Variant=NamingText.StripBrand(input.Variant,input.Brand);
+            normalized.OfficialName=NamingText.StripBrand(input.OfficialName,input.Brand);
+            normalized.Series=NamingText.StripBrand(input.Series,input.Brand);
+            normalized.Brand=brand;
+            input=normalized;
+        }
         var model=LatinText.English(NamingText.FullModel(input));
         var family=NamingText.Family(brand,car.Series,model);
         var generation=NamingText.Generation(car.Generation);
@@ -118,7 +128,7 @@ public static class NamingGuideEngine
         else if(b=="audi") { style="{generation} {phase}";reason+="；Audi 补充要求：基础车系代次"; }
 
         if(profile?.PhaseWord=="LCI") phase=phase.Replace("Facelift","LCI",StringComparison.Ordinal);
-        if(b=="bmw")
+        if(b is "bmw" or "alpina")
         {
             phase=phase.Replace("Facelift","LCI",StringComparison.Ordinal);
             if(rebuilt && Regex.IsMatch(code,@"^(?:[A-Z]\d{2}[A-Z]?|[A-Z]{2}\d{1,2})$",RegexOptions.IgnoreCase)) style="{code} {phase}";

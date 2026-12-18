@@ -21,7 +21,7 @@ public sealed partial class MainViewModel
     public Task EnsureNamingGuideAsync(bool force=false,bool backup=false)
     {
         var root=State.Settings.ArchiveRoot;
-        if(root.Length==0)
+        if(string.IsNullOrWhiteSpace(root))
         {
             if(!force && namingRoot.Equals(root,StringComparison.OrdinalIgnoreCase) && ReferenceEquals(Naming.Guide,BuiltInNamingGuide.Load()) && namingLoad is not null) return namingLoad;
             namingRoot=root;++namingLoadVersion;
@@ -34,7 +34,7 @@ public sealed partial class MainViewModel
                 NamingGuideStore.Save(builtInDirectory,guide,new WorkspaceState());
             },shutdown.Token);
         }
-        if(!force && namingLoad is not null && namingRoot.Equals(root,StringComparison.OrdinalIgnoreCase)) return namingLoad;
+        if(!force && namingLoad is {IsFaulted:false,IsCanceled:false} && namingRoot.Equals(root,StringComparison.OrdinalIgnoreCase)) return namingLoad;
         var preceding=namingLoad;
         namingRoot=root;var version=++namingLoadVersion;
         var directory=NamingGuideStore.DirectoryFor(DataDirectory,root);
@@ -57,15 +57,11 @@ public sealed partial class MainViewModel
                         result.PrepareIndex();
                         return result;
                     }
-                    if(!Directory.Exists(root))
-                    {
-                        var builtIn=Prepare(null);
-                        NamingGuideStore.Save(directory,builtIn,new WorkspaceState());
-                        return builtIn;
-                    }
                     NamingGuide? old=null;
                     try { old=NamingGuideStore.Load(directory,root); }
                     catch(Exception error) when(error is IOException or JsonException or InvalidDataException) { /* Preserve and rebuild below. */ }
+                    // A sleeping or unplugged disk must never replace the local snapshot with a rootless guide.
+                    if(!Directory.Exists(root)) return Prepare(old);
                     var jobs=Store.Jobs();
                     if(!force && old is not null && NamingGuideStore.IsFresh(old,snapshot,jobs)) return Prepare(old);
                     Directory.CreateDirectory(directory);

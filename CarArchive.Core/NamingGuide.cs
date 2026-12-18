@@ -131,6 +131,7 @@ public static partial class NamingText
         if(PolicyBrand(brand)=="mercedes") brands.AddRange(["Mercedes-Benz","Mercedes Benz","Mercedes-AMG","Mercedes AMG","Mercedes-Maybach","Mercedes Maybach","Mercedes","Benz"]);
         if(key=="mercedes amg" && !name.StartsWith("AMG GT",StringComparison.OrdinalIgnoreCase)) brands.Add("AMG");
         if(key is "mercedes maybach" or "maybach") brands.Add("Maybach");
+        if(key is "alpina" or "bmw alpina" or "bmw")brands.Add("BMW Alpina");
         if(key=="mini") brands.Add("Rover");
         foreach(var b in brands.Where(x=>x.Length>0).OrderByDescending(x=>x.Length))
             if(name.StartsWith(b+" ",StringComparison.OrdinalIgnoreCase)) name=name[(b.Length+1)..].TrimStart();
@@ -234,7 +235,7 @@ public static partial class NamingText
         {
             "mercedes"=>@"4[ -]?MATIC\+?(?!\p{L})",
             // xDrive is also routinely attached to numeric BMW trims, e.g. 330ixDrive.
-            "bmw"=>@"x[ -]?Drive(?!\p{L})",
+            "bmw" or "alpina" or "bmw alpina"=>@"x[ -]?Drive(?!\p{L})",
             "audi"=>@"(?<![\p{L}\p{N}])quattro(?![\p{L}\p{N}])",_=>""
         };
         if(pattern.Length==0) return Clean(model);
