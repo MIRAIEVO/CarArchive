@@ -52,13 +52,16 @@ static class NamingTests
                 ("Mercedes-Maybach","S-Class S 580 (Z223)",null));
             var cases=new (CarIdentity Car,string Expected,bool Existing)[]
             {
+                (new() {Brand="BMW",Series="3 Series",Variant="330i",OfficialName="BMW 330i xDrive",Code="G20"},"3 Series 330i xDrive (G20)",false),
+                (new() {Brand="BMW",Series="3 Series",Variant="330i xDrive",OfficialName="330i",Code="G20"},"3 Series 330i xDrive (G20)",false),
+                (new() {Brand="Audi",Series="A4",Variant="A4 40 TFSI",OfficialName="A4",Code="B9"},"A4 40 TFSI (B9)",false),
                 (new() {Brand="Audi",Series="RS4",Variant="RS 4 Avant quattro",Code="B9",Phase="Facelift"},"RS4 Avant (B9 Facelift)",true),
                 (new() {Brand="Audi",Series="A4",Variant="45 TFSI quattro Sedan",Code="B9"},"A4 45 TFSI (B9)",true),
                 (new() {Brand="Audi",Series="A6",Variant="A6 Avant e-tron",Generation="1st"},"A6 Avant e-tron (1st)",true),
                 (new() {Brand="Audi",Series="RS4",Variant="RS4 Avant Example Edition",Code="B9",Phase="Facelift"},"RS4 Avant Example Edition (B9 Facelift)",false),
-                (new() {Brand="BMW",Series="3 Series",Variant="330i Sedan xDrive",Code="G20",Phase="Facelift"},"3 Series 330i (G20 LCI)",true),
+                (new() {Brand="BMW",Series="3 Series",Variant="330i Sedan xDrive",Code="G20",Phase="Facelift"},"3 Series 330i xDrive (G20 LCI)",false),
                 (new() {Brand="BMW",Series="3 Series",Variant="325i",Code="E30",Phase="2nd Facelift"},"3 Series 325i (E30 2nd_LCI)",true),
-                (new() {Brand="BMW",Series="3 Series",Variant="320d Touring xDrive",Code="G21",Phase="Facelift",Package="M Sport Package"},"3 Series 320d Touring M Sport (G21 LCI)",false),
+                (new() {Brand="BMW",Series="3 Series",Variant="320d Touring xDrive",Code="G21",Phase="Facelift",Package="M Sport Package"},"3 Series 320d Touring xDrive M Sport (G21 LCI)",false),
                 (new() {Brand="Mercedes-Benz",Series="S-Class",Variant="S500 4MATIC",Code="W223"},"S-Class S 500 (W223)",true),
                 (new() {Brand="Mercedes-Benz",Series="G-Class",Variant="G500",Code="W463",Phase="3rd Facelift"},"G-Class G 500 (W463)",true),
                 (new() {Brand="Mercedes-Benz",Series="G-Class",Variant="G500",Code="W463A",Phase="Facelift"},"G-Class G 500 (W463A Facelift)",false),
@@ -173,13 +176,13 @@ static class NamingTests
             var result=NamingGuideEngine.Generate(new() { Brand="Audi",Series="RS3",Variant="RS 3 Sportback quattro",Code="8Y",Generation="3rd" },state,guide);
             Check(result.Name=="RS3 Sportback (4th)",result.Name);return Task.CompletedTask;
         });
-        test("Naming: Mercedes, BMW and Audi omit drivetrain markers even when learned vocabulary adds them",()=> {
+        test("Naming: BMW retains drive badges while Mercedes and Audi omit them even when learned vocabulary adds them",()=> {
             var state=new WorkspaceState();
             state.Rules.Add(new() { Brand="Mercedes-Benz",From="AWD",To="4MATIC" });
             state.Rules.Add(new() { Brand="BMW",From="AWD",To="xDrive" });
             state.Rules.Add(new() { Brand="Audi",From="AWD",To="quattro" });
             Check(NamingGuideEngine.Generate(new() { Brand="Mercedes-Benz",Series="E-Class",Variant="E 300 AWD",Generation="6th" },state).Name=="E-Class E300");
-            Check(NamingGuideEngine.Generate(new() { Brand="BMW",Series="3 Series",Variant="330i xDrive",Generation="7th" },state).Name=="330i (7th)");
+            Check(NamingGuideEngine.Generate(new() { Brand="BMW",Series="3 Series",Variant="330i xDrive",Generation="7th" },state).Name=="330i xDrive (7th)");
             var audi=NamingGuideEngine.Generate(new() { Brand="Audi",Series="A6",Variant="A6 AWD",Code="C8",Generation="8th" },state);
             Check(audi.Name=="A6 (C8)",audi.Name);
             Check(NamingGuideEngine.Generate(new() { Brand="Audi",Series="Sport Quattro",Variant="Sport Quattro Concept",Generation="1st" },state).Name=="Sport Quattro Concept (1st)");
@@ -282,13 +285,13 @@ static class NamingTests
             Check(mclaren=="750S (1st)",mclaren);
             return Task.CompletedTask;
         });
-        test("Naming V2: drivetrain markers are removed in compact and prefixed forms without losing editions",()=> {
+        test("Naming V2: brand-specific drive conventions apply in compact and prefixed forms without losing editions",()=> {
             foreach(var (brand,variant,expected) in new[] {
                 ("Mercedes-Benz","Mercedes-Benz S 5804MATIC+ Final Edition","S-Class S580 Final Edition"),
                 ("Mercedes-AMG","Mercedes-AMG C 63 S E PERFORMANCE 4MATIC+","C 63 S E PERFORMANCE"),
                 ("Mercedes-Maybach","Mercedes-Maybach S 680 4MATIC Haute Voiture","S-Class S680 Haute Voiture"),
-                ("BMW","BMW 330ixDrive Sedan M Sport","330i Sedan M Sport (7th)"),
-                ("BMW","BMW X5 xDrive40i M Sport","X5 40i M Sport (7th)"),
+                ("BMW","BMW 330ixDrive Sedan M Sport","330i xDrive Sedan M Sport (7th)"),
+                ("BMW","BMW X5 xDrive40i M Sport","X5 xDrive40i M Sport (7th)"),
                 ("Audi","Audi A3 Sportback quattro Black Edition","A3 Sportback Black Edition (7th)") })
             {
                 var result=NamingGuideEngine.Generate(new() { Brand=brand,Variant=variant,Generation="7th" },new());Check(result.Name==expected,result.Name);

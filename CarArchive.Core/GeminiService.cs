@@ -40,7 +40,7 @@ public sealed partial class GeminiService(HttpClient http, IPhotoService images,
         {
             var view=selected.IndexOf(photo)+1;
             input.Add(new { type = "text", text = settings.OptimizeRecognitionTokens?TokenOptimization.RecognitionViewLabel(view,photo.Crop is not null):$"View {view}. {(photo.Crop is null ? "Full image; target usually central, but do not assume if multiple prominent cars." : "User-selected target crop.")}" });
-            input.Add(new { type = "image", mime_type = "image/jpeg", data = Convert.ToBase64String(await images.AnalysisJpegAsync(photo, photo.Crop is not null || minimal || settings.Mode == RecognitionMode.Economy ? 1280 : 2048, ct)) });
+            input.Add(new { type = "image", mime_type = "image/jpeg", data = Convert.ToBase64String(await images.AnalysisJpegAsync(photo,int.MaxValue,ct)) });
         }
         using var document = await SendAsync(settings, input, true, minimal?FieldsSchema():IdentitySchema(settings.Mode==RecognitionMode.Accurate), ct,minimal);
         var result=ParseRecognition(document.RootElement, settings.Model);

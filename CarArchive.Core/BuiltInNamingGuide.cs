@@ -71,7 +71,7 @@ internal static class NamingPolicies
     public static List<NamingBrandPolicy> Standard() =>
     [
         new() { Brand="Audi",ModelConvention="Audi",Description="基础车系世代；A4/A5/A6/A7/A8及衍生使用B/C/D；RS3、A8L；省略quattro" },
-        new() { Brand="BMW",ModelConvention="BMW",Description="按车系/型号指南选后缀；改款LCI；省略xDrive" },
+        new() { Brand="BMW",ModelConvention="BMW",Description="按车系/型号指南选后缀；改款LCI；保留已确认的 xDrive、M xDrive 等驱动标识" },
         new() { Brand="Ferrari",Suffix="none",Description="完整型号，不添加代次或代号括号" },
         new() { Brand="Mercedes-Benz",Suffix="{code} {phase}",ModelConvention="MercedesFullSeries",Description="代号；完整车系前缀，如S-Class S500；省略4MATIC" },
         new() { Brand="Mercedes-Maybach",Suffix="{code} {phase}",ModelConvention="MercedesFullSeries",Description="独立Maybach品牌；代号；完整车系前缀，如S-Class S580" },

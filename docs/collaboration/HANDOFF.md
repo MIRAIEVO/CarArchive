@@ -225,3 +225,8 @@ Codex 负责归档区三个按钮的圆角正方形样式、图库「打开路�
 - dotnet run --project CarArchive.Tests -c Release --no-restore 通过 222/222。Debug --verify-no-flash 720 个合成滚轮输入与 240 次切换通过，--verify-categories 7 项通过。未调用 AI API。
 - refresh-shipped 重建 232 品牌 4923 目录，4921 条模拟输入匹配，两条历史重复写法另有规范目录。新增 7 个当前目录标识和 30 个备用标识。Yuratakuya 为自制文字标。
 - scripts/Package-Portable.ps1 -Version 2.1.2 -OutputDirectory artifacts/release-v2.1.2-final -NoRestore。三包和校验文件，标签 v2.1.2。
+
+## 2.1.3 Codex 负责命名、回车输入、识别与查证、原图预读和清理、验证与发布。
+- 2.1.3 以 CarArchive.Tools refresh-shipped 只读扫描 235 品牌、5421 个目录、25 份补充说明和 51 条记住命名记录，生成 v6 指南。模拟回放 5420 条逐字匹配。BMW 的 6 Series Coupe Coupe (F13) 对应同名规范目录，保留无重复词的候选，不修改图库。
+- dotnet run --project CarArchive.Tests -c Release --no-restore 通过 222/222，CarArchive.PhotoTests 通过原图 4096×2304、裁切 2048×1152 与视频等测试。Debug --verify-categories 隔离通过 11 项，含直接调用回车提交处理、预读窗口、显示与移除。未调用计费 API。
+- scripts/Package-Portable.ps1 -Version 2.1.3 -OutputDirectory artifacts/release-v2.1.3 -NoRestore，GitHub 标签 v2.1.3。

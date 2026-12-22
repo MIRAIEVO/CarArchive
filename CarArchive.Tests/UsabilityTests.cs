@@ -22,7 +22,7 @@ static class UsabilityTests
             foreach(var mode in Enum.GetValues<RecognitionMode>()) foreach(var deep in new[]{false,true})
             {
                 images.Calls.Clear();await backend.RecognizeAsync(photos,new() { Mode=mode },deep,default);
-                Check(images.Calls.Count==(mode==RecognitionMode.Accurate?2:1) && images.Calls.All(c=>ReferenceEquals(c.Photo,representative) && c.Edge==1280) && ReferenceEquals(images.Calls[0].Photo,representative) && images.Calls[0].Edge==1280);
+                Check(images.Calls.Count==(mode==RecognitionMode.Accurate?2:1) && images.Calls.All(c=>ReferenceEquals(c.Photo,representative) && c.Edge==int.MaxValue) && ReferenceEquals(images.Calls[0].Photo,representative) && images.Calls[0].Edge==int.MaxValue);
             }
             Check(requests==10 && photos.Length==3 && representative.Crop==new CropRect(.2,.1,.4,.5));
         });

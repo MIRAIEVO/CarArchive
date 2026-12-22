@@ -6,7 +6,7 @@ namespace CarArchive.Core;
 
 public sealed class NamingGuide
 {
-    public const int CurrentVersion = 5;
+    public const int CurrentVersion = 6;
     public int Version { get; set; } = CurrentVersion;
     private NamingGuideIndex? index;
     // A guide is a snapshot: rebuild/replace it when its sources change.
@@ -169,6 +169,7 @@ public static partial class NamingText
     }
     private static bool ContainsSeries(string name,string series)
     {
+        if(ModelKey(name)==ModelKey(series))return true;
         var words=Key(name).Split(' ',StringSplitOptions.RemoveEmptyEntries);
         var seriesKey=ModelKey(series);
         if(seriesKey.Length==0) return true;
@@ -231,11 +232,16 @@ public static partial class NamingText
     }
     public static string WithoutDrivetrain(string model,string brand)
     {
+        if(PolicyBrand(brand) is "bmw" or "bmw m" or "bmw m gmbh")
+        {
+            // Standalone drive badges follow the model. Keep numeric forms such as xDrive40i intact.
+            model=Regex.Replace(model,@"(?<=[a-z0-9])(?=x[ -]?drive\b)"," ",RegexOptions.IgnoreCase);
+            return Clean(Regex.Replace(model,@"\bx[ -]?drive(?=\b|\d)","xDrive",RegexOptions.IgnoreCase));
+        }
         var pattern=PolicyBrand(brand) switch
         {
             "mercedes"=>@"4[ -]?MATIC\+?(?!\p{L})",
-            // xDrive is also routinely attached to numeric BMW trims, e.g. 330ixDrive.
-            "bmw" or "alpina" or "bmw alpina"=>@"x[ -]?Drive(?!\p{L})",
+            "alpina" or "bmw alpina"=>@"x[ -]?Drive(?!\p{L})",
             "audi"=>@"(?<![\p{L}\p{N}])quattro(?![\p{L}\p{N}])",_=>""
         };
         if(pattern.Length==0) return Clean(model);

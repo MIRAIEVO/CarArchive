@@ -23,7 +23,7 @@ public static class NamingGuideEngine
             input=normalized;
         }
         var model=LatinText.English(NamingText.FullModel(input));
-        var family=NamingText.Family(brand,car.Series,model);
+        var family=NamingText.Family(brand,input.Series,model);
         var generation=NamingText.Generation(car.Generation);
         if(generation.Length==0)warnings.Add("代次字段未确定，请补充明确的1st、2nd等世代信息");
         var code=NamingText.Clean(car.Code);

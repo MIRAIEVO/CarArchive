@@ -191,7 +191,7 @@ public sealed partial class ProviderRecognitionService(HttpClient http, IPhotoSe
         {
             ct.ThrowIfCancellationRequested();
             content.Add(new {type=claude?"text":"input_text",text=photo.Crop is null?"Full photo. Do not assume a target if ambiguous.":"User-selected target crop."});
-            var data=Convert.ToBase64String(await images.AnalysisJpegAsync(photo,photo.Crop is not null || fieldsOnly || settings.Mode==RecognitionMode.Economy?1280:2048,ct));
+            var data=Convert.ToBase64String(await images.AnalysisJpegAsync(photo,int.MaxValue,ct));
             content.Add(claude
                 ? new {type="image",source=new{type="base64",media_type="image/jpeg",data}}
                 : new {type="input_image",image_url="data:image/jpeg;base64,"+data});

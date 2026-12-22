@@ -55,7 +55,7 @@ public sealed partial class GeminiService
         {
             var label=settings.OptimizeRecognitionTokens?TokenOptimization.VerificationViewLabel(photo.Crop is not null):photo.Crop is not null?"User-selected target crop; compare this car only.":"Same car, complementary view. Do not confuse surrounding cars.";
             input.Add(new { type="text",text=label });
-            input.Add(new { type="image",mime_type="image/jpeg",data=Convert.ToBase64String(await images.AnalysisJpegAsync(photo,photo.Crop is not null || settings.Mode is RecognitionMode.Economy or RecognitionMode.FieldsOnly?1280:2048,ct)) });
+            input.Add(new { type="image",mime_type="image/jpeg",data=Convert.ToBase64String(await images.AnalysisJpegAsync(photo,int.MaxValue,ct)) });
         }
     }
     private async Task<RecognitionResult> RunStageAsync(VerificationReport report,string name,AppSettings settings,List<object> input,bool search,object schema,CancellationToken ct,TokenOptimizationStage? optimizedStage=null,CarIdentity? identityFallback=null)

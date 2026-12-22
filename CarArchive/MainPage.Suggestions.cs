@@ -28,6 +28,12 @@ public sealed partial class MainPage
         box.AddHandler(UIElement.PointerPressedEvent,new PointerEventHandler((_,e)=> { if(IsInsideSuggestionInput(box,e.OriginalSource as DependencyObject)) { var group=displayed?.Id;DispatcherQueue.TryEnqueue(()=> { if(group==displayed?.Id && InputFocused(box)) open(); }); } }),true);
         box.PreviewKeyDown+=(_,e)=>
         {
+            if(e.Key==VirtualKey.Enter && ReferenceEquals(box,FolderEdit) && CurrentModifiers()==0)
+            {
+                e.Handled=true;
+                CommitFolderText();
+                return;
+            }
             if(!SuggestionOpen(box)) return;
             if(e.Key==VirtualKey.Escape) { close();e.Handled=true; }
             else if(e.Key is VirtualKey.Up or VirtualKey.Down)

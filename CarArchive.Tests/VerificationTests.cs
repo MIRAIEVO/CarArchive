@@ -43,7 +43,7 @@ static class VerificationTests
             var report=await service.VerifyAsync([crop,new Photo()],new() { Search=SearchPreference.Grounded,Mode=RecognitionMode.Accurate },Candidate(),"核对中改",default);
             Check(handler.Count==2 && report.Status==VerificationStatus.Passed && !report.ConfigVerified && report.StatusText.Contains("配置未证实"));
             Check(report.InputTokens==200 && report.OutputTokens==80 && report.ThinkingTokens==20 && report.SearchCount==1);
-            Check(images.Calls.Count==1 && ReferenceEquals(images.Calls[0].Photo,crop) && images.Calls[0].Edge==1280);
+            Check(images.Calls.Count==1 && ReferenceEquals(images.Calls[0].Photo,crop) && images.Calls[0].Edge==int.MaxValue);
         });
         test("Deep verification: contradiction fails; invisible critical features never pass or trigger pointless supplement",async ()=>
         {

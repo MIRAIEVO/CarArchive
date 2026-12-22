@@ -39,6 +39,20 @@ async Task<(uint W,uint H,byte[] Pixels)> DecodeAsync(byte[] bytes)
 var ordinary=Path.Combine(root,"ordinary.jpg");await File.WriteAllBytesAsync(ordinary,await FixtureAsync(false));
 var oriented=Path.Combine(root,"oriented.jpg");await File.WriteAllBytesAsync(oriented,await FixtureAsync(true));
 var service=new PhotoService(Path.Combine(root,"cache"));
+var large=Path.Combine(root,"large.png");
+using(var stream=new InMemoryRandomAccessStream())
+{
+ var encoder=await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId,stream);
+ encoder.SetPixelData(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Ignore,4096,2304,96,96,new byte[4096*2304*4]);
+ await encoder.FlushAsync();stream.Seek(0);using var output=File.Create(large);await stream.AsStreamForRead().CopyToAsync(output);
+}
+var high=PhotoService.Register(large).Reference;
+var full=await DecodeAsync(await service.ClipboardJpegAsync(high,default));
+Check(full.W==4096 && full.H==2304,"Clipboard downsampled");
+high.Crop=new(.25,.25,.5,.5);
+var roi=await DecodeAsync(await service.AnalysisJpegAsync(high,int.MaxValue,default));
+Check(roi.W==2048 && roi.H==1152,"API crop downsampled");
+Console.WriteLine("PASS 4096x2304 native clipboard and 2048x1152 native crop");
 var pair=PhotoService.Register(ordinary);var duplicate=pair.Reference.CopyReference();
 var thumbs=await Task.WhenAll(service.EnsureThumbnailAsync(pair.Reference,default),service.EnsureThumbnailAsync(duplicate,default));
 Check(thumbs[0]==thumbs[1] && Directory.GetFiles(Path.Combine(root,"cache")).Length==1 && Path.GetExtension(thumbs[0])==".jpg","Shared thumbnail requests did not coalesce or were not JPEG thumbnails.");Console.WriteLine("PASS shared JPEG thumbnail cache");

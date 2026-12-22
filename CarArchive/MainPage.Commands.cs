@@ -35,7 +35,6 @@ public sealed partial class MainPage
     private void ExecuteCommand(string id,object sender,RoutedEventArgs e)
     {
         if(!CanCommand(id)) return;
-        if(id=="archive" && suggestionOwner is { } owner && suggestionsList?.SelectedItem is CategorySuggestion selected) AcceptSuggestion(owner,selected);
         if(id is not ("previous" or "next")) CloseAllSuggestions();
         switch(id) {
             case "recognize":if(VM.Selected is {IsWorking:true,TaskKind:"联网识别"}) Cancel_Click(sender,e);else QueryGroupAsync(false).Forget(VM);break;
@@ -69,6 +68,12 @@ public sealed partial class MainPage
     private void Commands_KeyDown(object sender,KeyRoutedEventArgs e)
     {
         if(e.Handled) return;
+        if(e.Key==VirtualKey.Enter && CurrentModifiers()==0 && !ModalOpen() && InputFocused(FolderEdit))
+        {
+            e.Handled=true;
+            CommitFolderText();
+            return;
+        }
         var command=InteractionSettings.Match(VM.State.Settings,(int)e.Key,CurrentModifiers(),CommandScope(),TextEditing(),suggestionOwner is not null,e.KeyStatus.WasKeyDown,ModalOpen());
         if(command is null || !CanCommand(command.Id)) return;
         e.Handled=true;ExecuteCommand(command.Id,sender,e);

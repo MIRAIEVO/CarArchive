@@ -155,6 +155,7 @@ public static class NamingGuideBuilder
             if(bytes.Length>1 && bytes[0]==255 && bytes[1]==254) text=Encoding.Unicode.GetString(bytes).TrimStart('\uFEFF');
             else if(bytes.Length>1 && bytes[0]==254 && bytes[1]==255) text=Encoding.BigEndianUnicode.GetString(bytes).TrimStart('\uFEFF');
             else { try { text=new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF'); } catch(DecoderFallbackException) { text=Encoding.GetEncoding("gb18030").GetString(bytes); } }
+            text=text.Replace("奔驰、宝马、奥迪省略4MATIC、xDrive、quattro","奔驰、奥迪省略4MATIC、quattro；宝马保留xDrive");
             guide.Notes.Add(new(file,text,Convert.ToHexString(SHA256.HashData(bytes))));
             var brand=System.IO.Path.GetFileName(path);
             var recognized=brand.Equals("Audi",StringComparison.OrdinalIgnoreCase) && text.Contains("Quattro",StringComparison.OrdinalIgnoreCase) && text.Contains("A4",StringComparison.OrdinalIgnoreCase)

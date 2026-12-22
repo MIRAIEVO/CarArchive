@@ -185,8 +185,28 @@ public sealed partial class MainPage
 
     private void Folder_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        if (args.ChosenSuggestion is CategorySuggestion suggestion) ChooseCategory(suggestion);
-        else CloseFolderSuggestions();
+        CommitFolderText();
+    }
+
+    private void CommitFolderText()
+    {
+        CloseFolderSuggestions();
+        if(rendering || displayed?.Editable!=true || displayed!=VM.Selected)return;
+        editorSaveTimer.Stop();
+        var value=NamingService.CleanGeneratedName(FolderEdit.Text);
+        if(value!=displayed.FolderName)
+        {
+            var before=VM.CaptureEdits([displayed]);
+            displayed.FolderName=value;
+            displayed.ManualName=true;
+            displayed.AppliedRule="手动修改名称";
+            VM.MarkTouched(displayed);
+            VM.RecordEdits(before,new(){displayed.Id},true);
+            displayed.Refresh();
+            UpdateTargetPath();
+        }
+        FlushEditor();
+        VM.SaveGroup(displayed);
     }
 
     private void ChooseCategory(CategorySuggestion suggestion)

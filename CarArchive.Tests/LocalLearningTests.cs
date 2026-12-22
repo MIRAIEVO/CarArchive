@@ -95,7 +95,7 @@ static class LocalLearningTests
         test("Learning: exact aliases preserve full body words and normalize omitted drivetrain",()=> {
             Check(LocalNamingLearning.ValidateExact(new() { Brand="Example",Variant="Known GT Wagon" },"Known GT").Length>0);
             Check(LocalNamingLearning.ValidateExact(new() { Brand="Example",Variant="Known GT Wagon" },"Known GT Estate (2nd)").Length==0);
-            Check(LocalNamingLearning.ValidateExact(new() { Brand="BMW",Variant="330i xDrive",Code="G20" },"330i (G20)").Length==0);return Task.CompletedTask;
+            Check(LocalNamingLearning.ValidateExact(new() { Brand="BMW",Variant="330i xDrive",Code="G20" },"330i (G20)").Length>0);return Task.CompletedTask;
         });
         test("Learning: different body types never become vocabulary aliases",()=> {
             var state=new WorkspaceState();LocalNamingLearning.RecordConfirmed(Group("Known GT Coupe",from:"Known GT Coupe (2nd)",to:"Known GT Wagon (2nd)"),state,true);

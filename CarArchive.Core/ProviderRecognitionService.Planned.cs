@@ -43,7 +43,7 @@ public sealed partial class ProviderRecognitionService
         {
             ct.ThrowIfCancellationRequested();
             imagesReady.Add(Text(photo.Crop is null?"Full photo. Leave uncertain fields empty if the target is ambiguous.":"User-selected target crop."));
-            var data=Convert.ToBase64String(await images.AnalysisJpegAsync(photo,photo.Crop is not null || plan.Strength<=RecognitionStrength.Low?1280:2048,ct));
+            var data=Convert.ToBase64String(await images.AnalysisJpegAsync(photo,int.MaxValue,ct));
             imagesReady.Add(google ? new { type="image",mime_type="image/jpeg",data } :
                 claude ? new {type="image",source=new{type="base64",media_type="image/jpeg",data}} :
                 new {type="input_image",image_url="data:image/jpeg;base64,"+data});

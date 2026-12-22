@@ -42,6 +42,10 @@ public sealed partial class MainPage
             // A cache hit no longer waits for a disk rescan. Wait for the native Closed callback.
             for(int frame=0;frame<40 && !SuggestionOpen(FolderEdit);frame++)await Task.Delay(16);
             if(!SuggestionOpen(FolderEdit)) throw new Exception("Reopening suggestions without editing input failed.");
+            suggestionsList!.SelectedIndex=0;
+            CommitFolderText();
+            if(first.FolderName!="A4 avnat B9" || !first.ManualName || SuggestionOpen(FolderEdit))
+                throw new Exception("Enter replaced typed text with the highlighted match.");
             CloseFolderSuggestions();RenderSelection();
             var chosen=categoryItems.First(item=>item.BrandDirectory=="Benz" && item.Exists);
             suggestionsGroupId=first.Id;ChooseCategory(chosen);
@@ -54,6 +58,25 @@ public sealed partial class MainPage
             VM.State.Settings.ArchiveRoot=root;VM.Selected=first;RenderSelection();await RefreshCategoryCatalogAsync();VM.Save();await VM.FlushWritesAsync();
             await Task.Delay(500);
             if(first.ManualName) throw new Exception("Delayed text events marked a programmatic render as a manual edit.");
+            var extra=new List<PhotoGroup>();
+            for(int i=0;i<5;i++)
+            {
+                var group=new PhotoGroup();
+                group.Photos.Add(new Photo { Path=source,OriginalPath=source });
+                VM.Groups.Add(group);extra.Add(group);
+            }
+            var index=VM.Groups.IndexOf(first);
+            var targets=VM.Groups.Skip(index+1).Take(5).Select(g=>g.Photos[0].Id).ToArray();
+            for(int i=0;i<100 && !targets.All(originals.ContainsKey);i++)await Task.Delay(30);
+            if(targets.Length!=5 || !targets.All(originals.ContainsKey) || originals.ContainsKey(extra.Last().Photos[0].Id))
+                throw new Exception("Five-group lookahead window failed");
+            var warmed=VM.Groups[index+1];
+            VM.Selected=warmed;RenderSelection();
+            for(int i=0;i<100 && originalPreviewId!=warmed.Photos[0].Id;i++)await Task.Delay(30);
+            if(originalPreviewId!=warmed.Photos[0].Id)throw new Exception("Preloaded original not displayed");
+            VM.Selected=first;RenderSelection();
+            foreach(var group in extra)VM.Groups.Remove(group);
+            if(extra.Any(g=>originals.ContainsKey(g.Photos[0].Id)))throw new Exception("Removed original retained");
             VM.Status="自动补全验证环境 · 仅使用合成图片，不联网。";
             AddShortcut(VirtualKey.L,VirtualKeyModifiers.Control|VirtualKeyModifiers.Shift,(_,_)=>RequestedTheme=ElementTheme.Light);
             AddShortcut(VirtualKey.D,VirtualKeyModifiers.Control|VirtualKeyModifiers.Shift,(_,_)=>RequestedTheme=ElementTheme.Dark);
@@ -62,7 +85,7 @@ public sealed partial class MainPage
             var timer=DispatcherQueue.CreateTimer();timer.Interval=TimeSpan.FromMilliseconds(250);string previous="";
             timer.Tick+=(_,_)=>
             {
-                var snapshot=JsonSerializer.Serialize(new { Status="Passed",PreflightChecks=7,Root=VM.State.Settings.ArchiveRoot,Selected=displayed?.Id,
+                var snapshot=JsonSerializer.Serialize(new { Status="Passed",PreflightChecks=11,Root=VM.State.Settings.ArchiveRoot,Selected=displayed?.Id,
                     Input=FolderEdit.Text,Brand=TargetBrandEdit.Text,Target=TargetPathText.Text,Open=SuggestionOpen(FolderEdit),
                     Suggestions=SuggestionItems(FolderEdit).Select(item=>new { item.FolderName,item.BrandDirectory,item.Exists }).ToArray(),
                     Groups=VM.Groups.Select(group=>new { group.Id,group.FolderName,group.TargetBrand,group.ManualName,IdentityBrand=group.Confirmed.Brand }).ToArray(),

@@ -47,7 +47,7 @@ public sealed partial class MainPage
             {
                 handler.Images.Clear();await backend.RecognizeAsync(group.Photos.ToArray(),new() { Mode=mode },true,default);
                 Check(handler.Images.Count==(mode==RecognitionMode.Accurate?2:1),"Every stage uses only cropped representative in "+mode);
-                var cropped=await ImageDimensionsAsync(handler.Images[0]);var full=group.Photos[0].CopyReference(true,false);var uncropped=await ImageDimensionsAsync(await VM.Images.AnalysisJpegAsync(full,1280,default));
+                var cropped=await ImageDimensionsAsync(handler.Images[0]);var full=group.Photos[0].CopyReference(true,false);var uncropped=await ImageDimensionsAsync(await VM.Images.AnalysisJpegAsync(full,int.MaxValue,default));
                 Check(Math.Abs(cropped.W-uncropped.W*.5)<=1 && Math.Abs(cropped.H-uncropped.H*.5)<=1,"API payload contains actual cropped pixels in "+mode);
             }
             foreach(var source in hashes) Check(await ArchiveService.HashAsync(source.Key)==source.Value,"Sample original remains byte-identical: "+Path.GetFileName(source.Key));

@@ -24,7 +24,7 @@ static class TokenOptimizationTests
             var baseline=await CaptureRecognition(mode,false);
             var optimized=await CaptureRecognition(mode,true);
             var expectedImages=mode switch { RecognitionMode.Accurate=>8,RecognitionMode.Fast=>3,_=>1 };
-            var expectedEdge=mode is RecognitionMode.FieldsOnly or RecognitionMode.Economy?1280:2048;
+            var expectedEdge=int.MaxValue;
             Check(baseline.Bodies.Count==optimized.Bodies.Count && baseline.Bodies.Count==(mode==RecognitionMode.Accurate?2:1),"Policy toggle must not add or remove a recognition stage: "+mode);
             Check(baseline.Reservations==baseline.Bodies.Count && optimized.Reservations==optimized.Bodies.Count && baseline.Reservations==optimized.Reservations,"Policy toggle preserves reserved request count: "+mode);
             Check(baseline.Images.Edges.Count==optimized.Images.Edges.Count && baseline.Images.Edges.Count==(mode==RecognitionMode.Accurate?16:expectedImages),"Policy toggle preserves encoded-image count: "+mode);
@@ -64,7 +64,7 @@ static class TokenOptimizationTests
         var baseline=await CaptureVerification(false,TrustedUrl,false);
         var optimized=await CaptureVerification(true,TrustedUrl,false);
         Check(baseline.Bodies.Count==2 && optimized.Bodies.Count==2 && baseline.Reservations==2 && optimized.Reservations==2,"Feature research and photo comparison retain the same two-call flow.");
-        Check(baseline.Images.Edges.SequenceEqual(optimized.Images.Edges) && baseline.Images.Edges.Count==8 && baseline.Images.Edges.All(edge=>edge==2048),"Both policies send the same comparison views at the same resolution.");
+        Check(baseline.Images.Edges.SequenceEqual(optimized.Images.Edges) && baseline.Images.Edges.Count==8 && baseline.Images.Edges.All(edge=>edge==int.MaxValue),"Both policies send the same comparison views at the same resolution.");
         Check(baseline.Report.Status==VerificationStatus.Passed && optimized.Report.Status==VerificationStatus.Passed,"A real search citation and complete visible core checks remain sufficient.");
         var baselineSuggestion=baseline.Report.SuggestedIdentity;var optimizedSuggestion=optimized.Report.SuggestedIdentity;
         Check(baselineSuggestion is not null && optimizedSuggestion is not null

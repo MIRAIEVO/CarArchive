@@ -28,6 +28,18 @@ internal static class DirectoryNaming
     public static CarIdentity NamingIdentity(CarIdentity identity,string brand)
     {
         var package=identity.Package;
+        if(NamingText.PolicyBrand(brand)=="bmw")
+        {
+            // An abbreviated variant may omit a drive badge present on the same official designation.
+            var official=NamingText.StripBrand(identity.OfficialName,identity.Brand);
+            var variant=NamingText.StripBrand(identity.Variant,identity.Brand);
+            var bare=Regex.Replace(official,@"\b(?:M\s+)?x[ -]?Drive(?=\d|\b)","",IgnoreCase);
+            if(variant.Length>0 && bare!=official && ModelKey(brand,bare)==ModelKey(brand,variant))
+            {
+                identity=identity.Clone();
+                identity.Variant=official;
+            }
+        }
         if (NamingText.PolicyBrand(brand)=="bmw")
             package=Regex.Replace(package,@"\bM[ -]Sport Package\b","M Sport",IgnoreCase);
         else if (NamingPolicies.CanonicalBrand(brand)=="mercedes amg")
@@ -98,7 +110,15 @@ internal static class DirectoryNaming
         var rawKeys=raw.Select(NamingText.Key).ToHashSet();
         var keys=new[]{model,NamingText.FullModel(identity),original}.Concat(raw)
             .Select(value=>ModelKey(brand,value)).Where(value=>value.Length>0).Distinct();
-        var candidates=keys.SelectMany(key=>guide.Index.Endpoints(brand,key)).Distinct();
+        // A shorter officialName or a historical alias must not override a more specific variant.
+        var fullKeys=new[]{model,NamingText.FullModel(identity)}.Select(value=>ModelKey(brand,value))
+            .Where(value=>value.Length>0).ToHashSet();
+        var originalKey=ModelKey(brand,original);
+        var candidates=keys.SelectMany(key=>guide.Index.Endpoints(brand,key))
+            .Where(entry=>{
+                var key=ModelKey(brand,entry.Model);
+                return fullKeys.Contains(key) || (originalKey==key && NamingText.Key(entry.Family)==NamingText.Key(family));
+            }).Distinct();
         var requestedCodes=new[]{code,identity.Code}.Select(NamingText.Key).Where(value=>value.Length>0).ToHashSet();
         var explicitCode=NamingText.Key(code).Replace(" ","");
         var codePattern=NamingText.PolicyBrand(brand) switch
@@ -114,7 +134,7 @@ internal static class DirectoryNaming
         foreach (var entry in candidates)
         {
             if (existing is not null && !existing.Contains(entry.Folder)) continue;
-            if (NamingText.WithoutDrivetrain(entry.Model,brand)!=entry.Model) continue;
+            if (NamingText.WithoutDrivetrain(entry.Model,brand)!=entry.Model && NamingText.PolicyBrand(brand)!="bmw") continue;
             if (NamingText.Phase(entry.Phase)!=requestedPhase) continue;
             var physicalCode=NamingText.Key(entry.Code).Replace(" ","");
             // Previously recognized aliases can disagree with a chassis printed in the folder name.

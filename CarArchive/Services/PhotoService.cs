@@ -114,13 +114,8 @@ public sealed class PhotoService
         catch(Exception e) { if(key is not null) jobs.TryRemove(key,out _);if(photo.Path==source.Path)SetError(photo,e);return ""; }
     }
     public Task WarmClipboardEncoderAsync()=>Task.Run(async()=>{await ConnectivityImageAsync();});
-    public async Task<byte[]> ClipboardJpegAsync(Photo photo,CancellationToken ct)
-    {
-        if(IsVideo(photo))return await AnalysisJpegAsync(photo,2048,ct);
-        var preview=await EnsurePreviewAsync(photo,ct);if(preview.Length==0)throw new IOException(photo.Error);
-        // The cached PNG contains the same complete oriented 2048px frame used by the old copy pipeline.
-        return await AnalysisJpegAsync(new Photo{Path=preview,OriginalPath=preview,Crop=photo.Crop},2048,ct);
-    }
+    public Task<byte[]> ClipboardJpegAsync(Photo photo,CancellationToken ct)
+        => AnalysisJpegAsync(photo,int.MaxValue,ct);
     public async Task<byte[]> AnalysisJpegAsync(Photo photo,int longestEdge,CancellationToken ct)
     {
         // Encode directly at the requested size; do not build a 2048px preview for API input.
@@ -253,7 +248,9 @@ public sealed class PhotoService
     }
     private static async Task<byte[]> ImageAsync(byte[] pixels,uint width,uint height,Guid encoderId)
     {
-        using var memory=new InMemoryRandomAccessStream(); var encoder=await BitmapEncoder.CreateAsync(encoderId,memory);
+        using var memory=new InMemoryRandomAccessStream(); var encoder=encoderId==BitmapEncoder.JpegEncoderId
+            ? await BitmapEncoder.CreateAsync(encoderId,memory,new BitmapPropertySet { ["ImageQuality"]=new BitmapTypedValue(.96f,Windows.Foundation.PropertyType.Single) })
+            : await BitmapEncoder.CreateAsync(encoderId,memory);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Ignore,width,height,96,96,pixels); await encoder.FlushAsync(); memory.Seek(0);
         using var reader=new DataReader(memory.GetInputStreamAt(0)); await reader.LoadAsync((uint)memory.Size); var bytes=new byte[(int)memory.Size]; reader.ReadBytes(bytes); return bytes;
     }

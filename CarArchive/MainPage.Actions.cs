@@ -45,7 +45,8 @@ public sealed partial class MainPage
         PreviewKeyDown+=Commands_KeyDown;
         RefreshCommandHints();InitializeContextMenus();InitializeMergeTracking();InitializeThumbnailSelectionTracking();InitializeActionPalette();
         _=PrepareIndependentPhotosAsync();_ = WarmClipboardAsync();_ = VM.RetryBrandCatalogWritesAsync();
-        App.MainWindow!.Closed += (_, _) => { categoryClosed=true;categoryCancellation?.Cancel();previewCancellation?.Cancel();FlushEditor();VM.Close();CrashJournal.Current?.Complete(); };
+        VM.Groups.CollectionChanged+=(_,_)=>ScheduleLookahead();
+        App.MainWindow!.Closed += (_, _) => { categoryClosed=true;lookaheadCancellation?.Cancel();originals.Clear();categoryCancellation?.Cancel();previewCancellation?.Cancel();FlushEditor();VM.Close();CrashJournal.Current?.Complete(); };
         RenderSelection();
         _ = InitializeNamingGuideAsync();
         _ = CheckStartupUpdateAsync();
@@ -127,7 +128,7 @@ public sealed partial class MainPage
         rendering = true;
         try
         {
-            displayed = VM.Selected;if(displayed!=previousGroup)BeginThumbnailTransition(); UpdateModePresentation(); var car = displayed?.Confirmed ?? new();
+            displayed = VM.Selected;ScheduleLookahead();if(displayed!=previousGroup)BeginThumbnailTransition(); UpdateModePresentation(); var car = displayed?.Confirmed ?? new();
             BrandEdit.Text=car.Brand; SeriesEdit.Text=car.Series; VariantEdit.Text=car.Variant; BodyEdit.Text=car.Body;OfficialNameEdit.Text=car.OfficialName;
             GenerationEdit.Text=car.Generation; CodeEdit.Text=car.Code; PhaseEdit.Text=car.Phase; PackageEdit.Text=car.Package;
             YearsEdit.Text=car.ProductionYears;
@@ -218,13 +219,14 @@ public sealed partial class MainPage
         catch(Exception error){CrashJournal.Fault("Preview.Switch",error,owner);throw;}
     }
     private readonly SemaphoreSlim previewDecodeGate=new(1,1);
-    private async Task<BitmapImage> ReadPreviewBitmapAsync(string path,string? owner,int version,CancellationToken ct,bool original=false)
+    private async Task<BitmapImage> ReadPreviewBitmapAsync(string path,string? owner,int version,CancellationToken ct,bool original=false,byte[]? cached=null)
     {
         await previewDecodeGate.WaitAsync(ct);
         try
         {
-            var file=await StorageFile.GetFileFromPathAsync(path);
-            using var stream=await file.OpenReadAsync();
+            using Windows.Storage.Streams.IRandomAccessStream stream=cached is null
+                ? await (await StorageFile.GetFileFromPathAsync(path)).OpenReadAsync()
+                : new MemoryStream(cached,false).AsRandomAccessStream();
             ct.ThrowIfCancellationRequested();
             var bitmap=new BitmapImage();
             if(original)
@@ -274,6 +276,29 @@ public sealed partial class MainPage
         if (photo is null) {ClearTransition(PreviewTransitionCover); PreviewHost.IsHitTestVisible=true;MainImage.Source = null; EmptyPreview.Visibility = Visibility.Visible; EmptyPreview.Text = "拖入一组照片，或批量导入文件夹"; return; }
         PreviewHost.IsHitTestVisible=false;
         EmptyPreview.Visibility=MainImage.Source is null?Visibility.Visible:Visibility.Collapsed;EmptyPreview.Text=photo.Error.Length>0?photo.Error:"正在加载预览…";
+        if(originals.TryGetValue(photo.Id,out var warm) && warm.Path==photo.Path)
+        {
+            try
+            {
+                if(!await Task.Run(()=>File.GetLastWriteTimeUtc(warm.Path).Ticks==warm.Stamp,ct))
+                {
+                    originals.Remove(photo.Id);
+                    throw new IOException("原图已更新，重新加载预览。");
+                }
+                ct.ThrowIfCancellationRequested();
+                var bitmap=await ReadPreviewBitmapAsync(warm.Path,owner,version,ct,true,warm.Bytes);
+                while(drawing && version==previewVersion)await Task.Delay(16,ct);
+                if(version!=previewVersion || categoryClosed)return;
+                MainImage.Source=bitmap;originalPreviewId=photo.Id;
+                await NextLayoutFrameAsync();
+                if(version!=previewVersion || categoryClosed)return;
+                PreviewHost.IsHitTestVisible=true;previewLoading=false;EmptyPreview.Visibility=Visibility.Collapsed;
+                RevealPhoto();DrawSavedCrop();CrashJournal.Trace("Preview.Preloaded",owner,version);
+                return;
+            }
+            catch(OperationCanceledException){return;}
+            catch(Exception error){CrashJournal.Fault("Preview.PreloadDecode",error,owner);}
+        }
         var thumbnailPath=photo.ThumbnailPath;
         try {if(!PhotoService.CurrentThumbnail(thumbnailPath))
             thumbnailPath=await VM.Images.EnsureThumbnailAsync(photo,ct);} catch(OperationCanceledException){return;}
