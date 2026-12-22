@@ -1,75 +1,86 @@
 using CarArchive.Core;
 using CarArchive.Services;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace CarArchive;
 
 public sealed partial class MainPage
 {
-    // Only compressed source bytes live here. Never persist copies or use them for uploads.
-    private const long LookaheadBudget=256L*1024*1024;
-    private readonly Dictionary<string,(string Path,long Stamp,byte[] Bytes)> originals=new();
+    private const int PreviewEdge = 2048;
+    private const int PreviewCount = 12;
+    private readonly Dictionary<string, (string Path, BitmapImage Image)> readyPreviews = new();
     private CancellationTokenSource? lookaheadCancellation;
-    private readonly SemaphoreSlim originalReadGate=new(1,1);
 
     private void ScheduleLookahead()
     {
         lookaheadCancellation?.Cancel();
         lookaheadCancellation?.Dispose();
-        lookaheadCancellation=null;
-        var start=displayed is null?-1:VM.Groups.IndexOf(displayed);
-        if(categoryClosed || start<0)
+        lookaheadCancellation = null;
+        var index = displayed is null ? -1 : VM.Groups.IndexOf(displayed);
+        if (categoryClosed || index < 0)
         {
-            originals.Clear();
+            readyPreviews.Clear();
             return;
         }
-        var window=VM.Groups.Skip(start).Take(6).ToArray();
-        var keep=window.SelectMany(g=>g.Photos).Select(p=>p.Id).ToHashSet();
-        foreach(var stale in originals.Keys.Where(k=>!keep.Contains(k)).ToArray())originals.Remove(stale);
-        lookaheadCancellation=new();
-        _=WarmUpcomingAsync(window,lookaheadCancellation.Token);
+
+        var window = VM.Groups.Skip(Math.Max(0, index - 2)).Take(Math.Min(index, 2) + 6).ToArray();
+        var keep = window.SelectMany(group => group.Photos).Select(photo => photo.Id).ToHashSet();
+        foreach (var stale in readyPreviews.Keys.Where(id => !keep.Contains(id)).ToArray())
+            readyPreviews.Remove(stale);
+
+        var ahead = VM.Groups.Skip(index + 1).Take(5).Select(PreferredPhoto).OfType<Photo>();
+        var nearby = displayed!.Photos.Take(6);
+        var behind = window.Take(Math.Min(index, 2)).Reverse().Select(PreferredPhoto).OfType<Photo>();
+        var candidates = ahead.Concat(nearby).Concat(behind)
+            .Where(photo => !PhotoService.IsVideo(photo)).DistinctBy(photo => photo.Id).ToArray();
+        lookaheadCancellation = new();
+        _ = WarmUpcomingAsync(candidates, lookaheadCancellation.Token);
     }
 
-    private async Task WarmUpcomingAsync(PhotoGroup[] window,CancellationToken ct)
+    private static Photo? PreferredPhoto(PhotoGroup group) =>
+        group.Photos.FirstOrDefault(photo => photo.Id == group.LastViewedId)
+        ?? group.Photos.FirstOrDefault(photo => photo.Id == group.RepresentativeId)
+        ?? group.Photos.FirstOrDefault();
+
+    private bool TryReadyPreview(Photo photo, out BitmapImage image)
+    {
+        if (readyPreviews.TryGetValue(photo.Id, out var ready) && ready.Path == photo.Path)
+        {
+            image = ready.Image;
+            return true;
+        }
+        image = null!;
+        return false;
+    }
+
+    private void RememberPreview(Photo photo, BitmapImage image)
+    {
+        readyPreviews.Remove(photo.Id);
+        if (readyPreviews.Count >= PreviewCount) readyPreviews.Remove(readyPreviews.Keys.First());
+        readyPreviews[photo.Id] = (photo.Path, image);
+    }
+
+    private async Task WarmUpcomingAsync(Photo[] candidates, CancellationToken ct)
     {
         try
         {
-            await Task.Delay(160,ct);
-            var groups=window.Skip(1).Select(group=>group.Photos
-                .Where(p=>!PhotoService.IsVideo(p))
-                .OrderByDescending(p=>p.Id==group.LastViewedId?2:p.Id==group.RepresentativeId?1:0)
-                .ToArray()).ToArray();
-            var used=originals.Values.Sum(x=>x.Bytes.LongLength);
-            if(used>=LookaheadBudget)return;
-            foreach(var photo in groups.SelectMany(g=>g.Take(1)).Concat(groups.SelectMany(g=>g.Skip(1))))
+            await Task.Delay(80, ct);
+            foreach (var photo in candidates)
             {
                 ct.ThrowIfCancellationRequested();
-                var path=photo.Path;
-                if(string.IsNullOrWhiteSpace(path) || originals.TryGetValue(photo.Id,out var old) && old.Path==path)continue;
-                await originalReadGate.WaitAsync(ct);
+                if (photo.Id == loadedPhotoId || TryReadyPreview(photo, out _)) continue;
+                var path = photo.Path;
                 try
                 {
-                    var stamp=0L;
-                    var bytes=await Task.Run(async()=>
-                    {
-                        await using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,65536,FileOptions.Asynchronous|FileOptions.SequentialScan);
-                        stamp=File.GetLastWriteTimeUtc(path).Ticks;
-                        var size=file.Length;
-                        if(size==0 || size>LookaheadBudget-used)return null;
-                        var data=new byte[(int)size];
-                        await file.ReadExactlyAsync(data,ct);
-                        return data;
-                    },ct);
-                    ct.ThrowIfCancellationRequested();
-                    if(bytes is null || photo.Path!=path || !window.Any(g=>g.Photos.Contains(photo)))continue;
-                    originals[photo.Id]=(path,stamp,bytes);
-                    used+=bytes.Length;
+                    var image = await LoadSharpPreviewAsync(photo, null, previewVersion, ct);
+                    if (!ct.IsCancellationRequested && photo.Path == path) RememberPreview(photo, image);
                 }
-                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){continue;}
-                finally {originalReadGate.Release();}
-                if(used>=LookaheadBudget)return;
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    CrashJournal.Fault("Preview.Lookahead", error);
+                }
             }
         }
-        catch(OperationCanceledException){}
-        catch(Exception ex){CrashJournal.Fault("Preview.Lookahead",ex);}
+        catch (OperationCanceledException) { }
     }
 }

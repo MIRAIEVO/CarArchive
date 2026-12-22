@@ -67,16 +67,16 @@ public sealed partial class MainPage
             }
             var index=VM.Groups.IndexOf(first);
             var targets=VM.Groups.Skip(index+1).Take(5).Select(g=>g.Photos[0].Id).ToArray();
-            for(int i=0;i<100 && !targets.All(originals.ContainsKey);i++)await Task.Delay(30);
-            if(targets.Length!=5 || !targets.All(originals.ContainsKey) || originals.ContainsKey(extra.Last().Photos[0].Id))
+            for(int i=0;i<100 && !targets.All(readyPreviews.ContainsKey);i++)await Task.Delay(30);
+            if(targets.Length!=5 || !targets.All(readyPreviews.ContainsKey) || readyPreviews.ContainsKey(extra.Last().Photos[0].Id))
                 throw new Exception("Five-group lookahead window failed");
             var warmed=VM.Groups[index+1];
             VM.Selected=warmed;RenderSelection();
-            for(int i=0;i<100 && originalPreviewId!=warmed.Photos[0].Id;i++)await Task.Delay(30);
-            if(originalPreviewId!=warmed.Photos[0].Id)throw new Exception("Preloaded original not displayed");
+            for(int i=0;i<100 && !ReferenceEquals(MainImage.Source, readyPreviews[warmed.Photos[0].Id].Image);i++)await Task.Delay(30);
+            if(!ReferenceEquals(MainImage.Source, readyPreviews[warmed.Photos[0].Id].Image))throw new Exception("Preloaded original not displayed");
             VM.Selected=first;RenderSelection();
             foreach(var group in extra)VM.Groups.Remove(group);
-            if(extra.Any(g=>originals.ContainsKey(g.Photos[0].Id)))throw new Exception("Removed original retained");
+            if(extra.Any(g=>readyPreviews.ContainsKey(g.Photos[0].Id)))throw new Exception("Removed original retained");
             VM.Status="自动补全验证环境 · 仅使用合成图片，不联网。";
             AddShortcut(VirtualKey.L,VirtualKeyModifiers.Control|VirtualKeyModifiers.Shift,(_,_)=>RequestedTheme=ElementTheme.Light);
             AddShortcut(VirtualKey.D,VirtualKeyModifiers.Control|VirtualKeyModifiers.Shift,(_,_)=>RequestedTheme=ElementTheme.Dark);

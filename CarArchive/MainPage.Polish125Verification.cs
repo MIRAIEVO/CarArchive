@@ -29,8 +29,8 @@ public sealed partial class MainPage
   {
    var gate=new TaskCompletionSource();previewReadinessGate=gate.Task;
    var path=await FixtureImageAsync(Path.Combine(directory,"portrait.jpg"),800,1600);
-   await VM.ImportAsync([path],true,default);await VM.BackgroundImport;var group=VM.Selected!;RenderSelection();for(var i=0;i<100&&(!PreviewHost.IsHitTestVisible||MainImage.Source is null);i++)await Task.Delay(20);
-   Check(PreviewHost.IsHitTestVisible&&MainImage.Source is not null&&previewLoading,"Thumbnail permits cropping while high-resolution decode is held");
+   await VM.ImportAsync([path],true,default);await VM.BackgroundImport;var group=VM.Selected!;RenderSelection();for(var i=0;i<100&&!previewLoading;i++)await Task.Delay(20);
+   Check(!PreviewHost.IsHitTestVisible&&MainImage.Source is null&&previewLoading,"Cold preview waits for a sharp image without showing a thumbnail");
    group.Photos[0].Crop=new(.1,.2,.5,.4);DrawSavedCrop();var normalized=group.Photos[0].Crop;gate.SetResult();previewReadinessGate=null;
    for(var i=0;i<100&&previewLoading;i++)await Task.Delay(20);
    Check(group.Photos[0].Crop==normalized&&CropOutline.Visibility==Visibility.Visible,"Normalized crop survives high-resolution replacement");

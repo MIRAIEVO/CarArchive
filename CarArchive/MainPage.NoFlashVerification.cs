@@ -25,6 +25,8 @@ public sealed partial class MainPage
    PreviewZoom.ChangeView(120,180,2.5f,true);await Task.Delay(220);
    var oldZoom=PreviewZoom.ZoomFactor;var oldX=PreviewZoom.HorizontalOffset;var oldY=PreviewZoom.VerticalOffset;
    Check(oldZoom>1&&oldX>0&&oldY>0,"The original viewport is zoomed and panned");
+   Check(readyPreviews.ContainsKey(first.Photos[0].Id), "Previous group retains a decoded sharp preview");
+   var watch=System.Diagnostics.Stopwatch.StartNew();
    var oldSource=MainImage.Source;var oldBounds=ImageRect();
    GroupList.SelectedItem=first;
    Check(PreviewZoom.ZoomFactor==oldZoom&&PreviewZoom.HorizontalOffset==oldX&&PreviewZoom.VerticalOffset==oldY,"Old zoom and pan remain until the cover is presented");
@@ -33,12 +35,38 @@ public sealed partial class MainPage
    Check(ThumbnailTransitionCover.Visibility==Visibility.Visible&&ThumbnailTransitionCover.Children.Count>0,"Old thumbnail strip remains covering items-source rebuild");
    Check(PreviewTransitionCover.Visibility==Visibility.Visible&&PreviewTransitionCover.Background is SolidColorBrush {Color.A:255},"The full cover includes opaque letterboxing");
    Check(ElementCompositionPreview.GetElementVisual(PreviewSurface).Opacity==1&&ElementCompositionPreview.GetElementVisual(ThumbnailSurface).Opacity==1,"Live preview surfaces never fade to transparent");
+   var expected=readyPreviews[first.Photos[0].Id].Image;
+   while(!ReferenceEquals(MainImage.Source,expected) && watch.ElapsedMilliseconds<600)await Task.Delay(5);
+   Check(ReferenceEquals(MainImage.Source,expected) && expected.PixelHeight>=1600,
+       $"First new image uses the decoded sharp preview ({watch.ElapsedMilliseconds} ms)");
    await Task.Delay(600);Check(PreviewTransitionCover.Visibility==Visibility.Collapsed&&ThumbnailTransitionCover.Visibility==Visibility.Collapsed,"Covers removed after new frames render");
    var noBlankFrame=true;
    for(var i=0;i<240;i++){GroupList.SelectedItem=i%2==0?second:first;noBlankFrame&=MainImage.Source is not null;await Task.Delay(i%12==0?250:8);}
    Check(noBlankFrame,"240 selection changes retain a decoded bitmap");
    await Task.Delay(700);Check(VM.Selected==first&&loadedPhotoId==first.Photos[0].Id&&PreviewHost.IsHitTestVisible,"Latest frame and crop remain active after rapid switches");
    Check(PreviewTransitionCover.Children.Count==0&&ThumbnailTransitionCover.Children.Count==0,"Overlays release their images after the final switch");
+   var heicFixture=Environment.GetEnvironmentVariable("CARARCHIVE_HEIC_FIXTURE");
+   if(!string.IsNullOrWhiteSpace(heicFixture))
+   {
+       var file=Path.Combine(directory,"cold.heic");
+       File.Copy(heicFixture,file);
+       watch.Restart();
+       await VM.ImportAsync([file],true,default);
+       var heic=VM.Selected!;
+       RenderSelection();
+       var neverThumbnail=true;
+       while(!readyPreviews.ContainsKey(heic.Photos[0].Id) && watch.ElapsedMilliseconds<4000)
+       {
+           if(MainImage.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage pending)
+               neverThumbnail &= Math.Max(pending.PixelWidth,pending.PixelHeight)>256;
+           await Task.Delay(10);
+       }
+       Check(neverThumbnail,"Cold HEIC never displays a thumbnail");
+       var dimensions = readyPreviews.TryGetValue(heic.Photos[0].Id,out var sharp)
+           ? (sharp.Image.PixelWidth,sharp.Image.PixelHeight) : (0,0);
+       Check(Math.Max(dimensions.Item1,dimensions.Item2)>=1600,
+           $"Cold HEIC sharp preview {dimensions.Item1}x{dimensions.Item2} ({watch.ElapsedMilliseconds} ms including import)");
+   }
    Check(VM.State.BatchCalls==0,"Zero API calls");File.WriteAllText(Path.Combine(directory,"result.json"),JsonSerializer.Serialize(new{Status="Passed",Checks=checks},StateStore.Json));
   }
   catch(Exception e){File.WriteAllText(Path.Combine(directory,"result.json"),JsonSerializer.Serialize(new{Status="Failed",Checks=checks,Error=e.ToString()},StateStore.Json));}

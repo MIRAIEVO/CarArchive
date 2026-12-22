@@ -46,7 +46,7 @@ public sealed partial class MainPage
         RefreshCommandHints();InitializeContextMenus();InitializeMergeTracking();InitializeThumbnailSelectionTracking();InitializeActionPalette();
         _=PrepareIndependentPhotosAsync();_ = WarmClipboardAsync();_ = VM.RetryBrandCatalogWritesAsync();
         VM.Groups.CollectionChanged+=(_,_)=>ScheduleLookahead();
-        App.MainWindow!.Closed += (_, _) => { categoryClosed=true;lookaheadCancellation?.Cancel();originals.Clear();categoryCancellation?.Cancel();previewCancellation?.Cancel();FlushEditor();VM.Close();CrashJournal.Current?.Complete(); };
+        App.MainWindow!.Closed += (_, _) => { categoryClosed=true;lookaheadCancellation?.Cancel();readyPreviews.Clear();categoryCancellation?.Cancel();previewCancellation?.Cancel();FlushEditor();VM.Close();CrashJournal.Current?.Complete(); };
         RenderSelection();
         _ = InitializeNamingGuideAsync();
         _ = CheckStartupUpdateAsync();
@@ -219,14 +219,13 @@ public sealed partial class MainPage
         catch(Exception error){CrashJournal.Fault("Preview.Switch",error,owner);throw;}
     }
     private readonly SemaphoreSlim previewDecodeGate=new(1,1);
-    private async Task<BitmapImage> ReadPreviewBitmapAsync(string path,string? owner,int version,CancellationToken ct,bool original=false,byte[]? cached=null)
+    private async Task<BitmapImage> ReadPreviewBitmapAsync(string path,string? owner,int version,CancellationToken ct,bool original=false,int edge=4096)
     {
         await previewDecodeGate.WaitAsync(ct);
         try
         {
-            using Windows.Storage.Streams.IRandomAccessStream stream=cached is null
-                ? await (await StorageFile.GetFileFromPathAsync(path)).OpenReadAsync()
-                : new MemoryStream(cached,false).AsRandomAccessStream();
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            using var stream = await file.OpenReadAsync();
             ct.ThrowIfCancellationRequested();
             var bitmap=new BitmapImage();
             if(original)
@@ -234,10 +233,10 @@ public sealed partial class MainPage
                 var decoder=await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
                 ct.ThrowIfCancellationRequested();
                 stream.Seek(0);
-                if(Math.Max(decoder.OrientedPixelWidth,decoder.OrientedPixelHeight)>4096)
+                if(Math.Max(decoder.OrientedPixelWidth,decoder.OrientedPixelHeight)>edge)
                 {
-                    if(decoder.OrientedPixelWidth>=decoder.OrientedPixelHeight)bitmap.DecodePixelWidth=4096;
-                    else bitmap.DecodePixelHeight=4096;
+                    if(decoder.OrientedPixelWidth>=decoder.OrientedPixelHeight)bitmap.DecodePixelWidth=edge;
+                    else bitmap.DecodePixelHeight=edge;
                 }
             }
             CrashJournal.Trace(original?"Preview.Original.Open":"Preview.Bitmap.Open",owner,version);
@@ -248,6 +247,24 @@ public sealed partial class MainPage
             return bitmap;
         }
         finally {previewDecodeGate.Release();}
+    }
+    private async Task<BitmapImage> LoadSharpPreviewAsync(Photo photo, string? owner, int version, CancellationToken ct)
+    {
+        if (!PhotoService.IsVideo(photo))
+        {
+            try
+            {
+                return await ReadPreviewBitmapAsync(photo.Path, owner, version, ct, true, PreviewEdge);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                CrashJournal.Fault("Preview.SourceDecode", error, owner);
+            }
+        }
+        var path = await VM.Images.EnsurePreviewAsync(photo, ct);
+        ct.ThrowIfCancellationRequested();
+        if (path.Length == 0) throw new IOException(photo.Error);
+        return await ReadPreviewBitmapAsync(path, owner, version, ct);
     }
     private async Task ShowPhotoAsync(Photo? photo)
     {
@@ -276,59 +293,62 @@ public sealed partial class MainPage
         if (photo is null) {ClearTransition(PreviewTransitionCover); PreviewHost.IsHitTestVisible=true;MainImage.Source = null; EmptyPreview.Visibility = Visibility.Visible; EmptyPreview.Text = "拖入一组照片，或批量导入文件夹"; return; }
         PreviewHost.IsHitTestVisible=false;
         EmptyPreview.Visibility=MainImage.Source is null?Visibility.Visible:Visibility.Collapsed;EmptyPreview.Text=photo.Error.Length>0?photo.Error:"正在加载预览…";
-        if(originals.TryGetValue(photo.Id,out var warm) && warm.Path==photo.Path)
-        {
-            try
-            {
-                if(!await Task.Run(()=>File.GetLastWriteTimeUtc(warm.Path).Ticks==warm.Stamp,ct))
-                {
-                    originals.Remove(photo.Id);
-                    throw new IOException("原图已更新，重新加载预览。");
-                }
-                ct.ThrowIfCancellationRequested();
-                var bitmap=await ReadPreviewBitmapAsync(warm.Path,owner,version,ct,true,warm.Bytes);
-                while(drawing && version==previewVersion)await Task.Delay(16,ct);
-                if(version!=previewVersion || categoryClosed)return;
-                MainImage.Source=bitmap;originalPreviewId=photo.Id;
-                await NextLayoutFrameAsync();
-                if(version!=previewVersion || categoryClosed)return;
-                PreviewHost.IsHitTestVisible=true;previewLoading=false;EmptyPreview.Visibility=Visibility.Collapsed;
-                RevealPhoto();DrawSavedCrop();CrashJournal.Trace("Preview.Preloaded",owner,version);
-                return;
-            }
-            catch(OperationCanceledException){return;}
-            catch(Exception error){CrashJournal.Fault("Preview.PreloadDecode",error,owner);}
-        }
-        var thumbnailPath=photo.ThumbnailPath;
-        try {if(!PhotoService.CurrentThumbnail(thumbnailPath))
-            thumbnailPath=await VM.Images.EnsureThumbnailAsync(photo,ct);} catch(OperationCanceledException){return;}
-        if(version!=previewVersion || ct.IsCancellationRequested)return;
-        try {
-        if(thumbnailPath.Length>0) { var thumb=await ReadPreviewBitmapAsync(thumbnailPath,owner,version,ct);if(version!=previewVersion || categoryClosed)return;MainImage.Source=thumb;EmptyPreview.Visibility=Visibility.Collapsed;await NextLayoutFrameAsync();if(version!=previewVersion || categoryClosed)return;CrashJournal.Trace("Preview.Thumbnail.Ready",owner,version);PreviewHost.IsHitTestVisible=PreviewTransitionCover.Visibility!=Visibility.Visible;DrawSavedCrop();RevealPhoto();await Task.Delay(UiMotion.Enabled?130:0,ct); }
-        } catch(OperationCanceledException){return;} catch(Exception error){CrashJournal.Fault("Thumbnail.Display",error,owner);}
-
         try
         {
-            await Task.Delay(100,ct);
-            #if DEBUG
-            if(previewReadinessGate is {} gate)await gate.WaitAsync(ct);
+#if DEBUG
+            if (previewReadinessGate is { } gate) await gate.WaitAsync(ct);
 #endif
-            var preview=await VM.Images.EnsurePreviewAsync(photo,ct);ct.ThrowIfCancellationRequested();if(preview.Length==0) throw new IOException(photo.Error);
-            var image=await ReadPreviewBitmapAsync(preview,owner,version,ct);
+            var video = PhotoService.IsVideo(photo);
+            var cached = TryReadyPreview(photo, out var image);
+            if (!cached)
+            {
+                _ = ShowLoadingIfSlowAsync(version, ct);
+                image = await LoadSharpPreviewAsync(photo, owner, version, ct);
+            }
             if (version != previewVersion || categoryClosed) return;
             while(drawing && version==previewVersion)await Task.Delay(16,ct);if(version!=previewVersion)return;
-            if(originalPreviewId!=photo.Id)MainImage.Source = image;
+            if (!cached && !video) RememberPreview(photo, image);
+            MainImage.Source = image;
+            previewLoading = false;
+            EmptyPreview.Visibility = Visibility.Collapsed;
             await NextLayoutFrameAsync();if(version!=previewVersion)return;RevealPhoto();CrashJournal.Trace("Preview.Image.Ready",owner,version);
             if(PhotoService.IsVideo(photo)) { VideoPlayer.Source=Windows.Media.Core.MediaSource.CreateFromUri(new Uri(photo.Path));VideoPlayer.Visibility=Visibility.Visible;MainImage.Visibility=Visibility.Collapsed;if(VideoPlayer.MediaPlayer is { } player) { player.AutoPlay=false;player.PlaybackSession.Position=TimeSpan.FromSeconds(photo.VideoPositionSeconds); } }
             PhotoCaption.Text=photo.Caption; EmptyPreview.Visibility = Visibility.Collapsed; DrawSavedCrop();
             if(photo.Asset is not null) VM.SaveAsset(photo.Asset);
-            var next=displayed?.Photos.SkipWhile(p=>p.Id!=photo.Id).Skip(1).FirstOrDefault();if(next is not null && version==previewVersion) _=PrefetchAsync(next,ct);
+            if (!video && string.IsNullOrWhiteSpace(photo.PreviewPath))
+                _ = PreservePreviewWhenIdleAsync(photo, ct);
         }
         catch(OperationCanceledException) { }
         catch(Exception error) { CrashJournal.Fault("Preview.Decode",error,owner);if (version == previewVersion) {ClearTransition(PreviewTransitionCover); MainImage.Source = null; EmptyPreview.Visibility = Visibility.Visible; EmptyPreview.Text = photo.Error.Length>0?photo.Error:"预览暂不可用，可重选照片重试；原图未修改。"; } }
         finally {if(!categoryClosed && version==previewVersion){previewLoading=false;PreviewHost.IsHitTestVisible=true;DrawSavedCrop();}}
     }
-    private async Task PrefetchAsync(Photo photo,CancellationToken ct) { try { await Task.Delay(150,ct);await VM.Images.EnsurePreviewAsync(photo,ct); } catch { } }
+    private async Task ShowLoadingIfSlowAsync(int version, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(220, ct);
+            if (categoryClosed || version != previewVersion || !previewLoading || animatedPreviewVersion == version) return;
+            ClearTransition(PreviewTransitionCover);
+            MainImage.Source = null;
+            CropOutline.Visibility = Visibility.Collapsed;
+            EmptyPreview.Text = "正在加载高清预览…";
+            EmptyPreview.Visibility = Visibility.Visible;
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task PreservePreviewWhenIdleAsync(Photo photo, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(1500, ct);
+            if ((await VM.Images.EnsurePreviewAsync(photo, ct)).Length > 0 && photo.Asset is { } asset)
+                VM.SaveAsset(asset);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { CrashJournal.Fault("Preview.Persist", error); }
+    }
+
     private void Group_Changed(object sender, SelectionChangedEventArgs e)
     {
         TrackMergeSelection(e);
