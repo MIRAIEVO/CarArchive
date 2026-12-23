@@ -46,7 +46,7 @@ public sealed partial class MainPage
         RefreshCommandHints();InitializeContextMenus();InitializeMergeTracking();InitializeThumbnailSelectionTracking();InitializeActionPalette();
         _=PrepareIndependentPhotosAsync();_ = WarmClipboardAsync();_ = VM.RetryBrandCatalogWritesAsync();
         VM.Groups.CollectionChanged+=(_,_)=>ScheduleLookahead();
-        App.MainWindow!.Closed += (_, _) => { categoryClosed=true;lookaheadCancellation?.Cancel();readyPreviews.Clear();categoryCancellation?.Cancel();previewCancellation?.Cancel();FlushEditor();VM.Close();CrashJournal.Current?.Complete(); };
+        App.MainWindow!.Closed += (_, _) => { categoryClosed=true;lookaheadCancellation.Cancel();warmQueue.Clear();packedFrames.Clear();readyPreviews.Clear();categoryCancellation?.Cancel();previewCancellation?.Cancel();FlushEditor();VM.Close();CrashJournal.Current?.Complete(); };
         RenderSelection();
         _ = InitializeNamingGuideAsync();
         _ = CheckStartupUpdateAsync();
@@ -218,8 +218,8 @@ public sealed partial class MainPage
         catch(OperationCanceledException) { }
         catch(Exception error){CrashJournal.Fault("Preview.Switch",error,owner);throw;}
     }
-    private readonly SemaphoreSlim previewDecodeGate=new(1,1);
-    private async Task<BitmapImage> ReadPreviewBitmapAsync(string path,string? owner,int version,CancellationToken ct,bool original=false,int edge=4096)
+    private readonly SemaphoreSlim previewDecodeGate=new(2,2);
+    private async Task<BitmapImage> ReadPreviewBitmapAsync(string path,string? owner,int version,CancellationToken ct,bool original=false,int edge=int.MaxValue)
     {
         await previewDecodeGate.WaitAsync(ct);
         try
@@ -233,11 +233,11 @@ public sealed partial class MainPage
                 var decoder=await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
                 ct.ThrowIfCancellationRequested();
                 stream.Seek(0);
-                if(Math.Max(decoder.OrientedPixelWidth,decoder.OrientedPixelHeight)>edge)
-                {
-                    if(decoder.OrientedPixelWidth>=decoder.OrientedPixelHeight)bitmap.DecodePixelWidth=edge;
-                    else bitmap.DecodePixelHeight=edge;
-                }
+                // Explicit physical decode prevents XAML from sizing the texture to the unzoomed control.
+                bitmap.DecodePixelType=DecodePixelType.Physical;
+                if(decoder.OrientedPixelWidth>=decoder.OrientedPixelHeight)
+                    bitmap.DecodePixelWidth=(int)Math.Min(edge,decoder.OrientedPixelWidth);
+                else bitmap.DecodePixelHeight=(int)Math.Min(edge,decoder.OrientedPixelHeight);
             }
             CrashJournal.Trace(original?"Preview.Original.Open":"Preview.Bitmap.Open",owner,version);
             // Complete the native decode before disposing its stream, even on a group switch.
@@ -254,6 +254,19 @@ public sealed partial class MainPage
         {
             try
             {
+                try
+                {
+                    if (HasFrame(photo)) return await UnpackAsync(packedFrames[photo.Id].Data);
+                    if (pendingFrames.TryGetValue(photo.Id, out var job) && job.Path == photo.Path)
+                        return await UnpackAsync(await job.Job.WaitAsync(ct));
+                    if (photo.PreviewPath.EndsWith("-preview-v4.png", StringComparison.OrdinalIgnoreCase)
+                        && await Task.Run(() => File.Exists(photo.PreviewPath), ct))
+                        return await ReadPreviewBitmapAsync(photo.PreviewPath, owner, version, ct);
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    CrashJournal.Fault("Preview.Unpack", error, owner);
+                }
                 return await ReadPreviewBitmapAsync(photo.Path, owner, version, ct, true, PreviewEdge);
             }
             catch (Exception error) when (error is not OperationCanceledException)
@@ -275,6 +288,11 @@ public sealed partial class MainPage
         var version=++previewVersion;
         var owner=displayed?.Id;
         CrashJournal.Trace("Preview.Switch.Begin",owner,version);
+        // Start the request while the previous viewport is still being composited.
+        var load = photo is not null && !TryReadyPreview(photo, out _)
+            ? LoadSharpPreviewAsync(photo, owner, version, ct) : null;
+        if (load is not null) _ = load.ContinueWith(t => _ = t.Exception,
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         if(drawing){drawing=false;PreviewHost.ReleasePointerCaptures();}
         PreviewHost.IsHitTestVisible=false;
         try
@@ -303,7 +321,7 @@ public sealed partial class MainPage
             if (!cached)
             {
                 _ = ShowLoadingIfSlowAsync(version, ct);
-                image = await LoadSharpPreviewAsync(photo, owner, version, ct);
+                image = await (load ?? LoadSharpPreviewAsync(photo, owner, version, ct));
             }
             if (version != previewVersion || categoryClosed) return;
             while(drawing && version==previewVersion)await Task.Delay(16,ct);if(version!=previewVersion)return;

@@ -66,12 +66,12 @@ public sealed partial class MainPage
     private int zoomLoadingVersion=-1;
     private async void PreviewZoom_Changed(object sender,ScrollViewerViewChangedEventArgs e)
     {
-        if(e.IsIntermediate || !PreviewHost.IsHitTestVisible || PreviewZoom.ZoomFactor<=1 || currentPhoto is not { } photo || PhotoService.IsVideo(photo) || originalPreviewId==photo.Id || zoomLoadingVersion==previewVersion || categoryClosed) return;
+        if(!PreviewHost.IsHitTestVisible || PreviewZoom.ZoomFactor<=1 || currentPhoto is not { } photo || PhotoService.IsVideo(photo) || originalPreviewId==photo.Id || zoomLoadingVersion==previewVersion || categoryClosed) return;
         zoomLoadingVersion=previewVersion;
         var version=previewVersion;var token=previewCancellation?.Token??default;
         try
         {
-            await Task.Delay(100,token);
+            token.ThrowIfCancellationRequested();
             if(version!=previewVersion || PreviewZoom.ZoomFactor<=1 || categoryClosed)return;
             var image=await ReadPreviewBitmapAsync(photo.Path,displayed?.Id,version,token,true);
             while(drawing && version==previewVersion)await Task.Delay(16,token);

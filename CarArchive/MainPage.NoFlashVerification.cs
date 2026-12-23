@@ -14,7 +14,7 @@ public sealed partial class MainPage
   try
   {
    var a=await FixtureImageAsync(Path.Combine(directory,"portrait.jpg"),800,1600);await VM.ImportAsync([a],true,default);await VM.BackgroundImport;var first=VM.Selected!;RenderSelection();await Task.Delay(600);
-   var b=await FixtureImageAsync(Path.Combine(directory,"landscape.jpg"),1600,800);await VM.ImportAsync([b],true,default);await VM.BackgroundImport;var second=VM.Selected!;RenderSelection();await Task.Delay(600);
+   var b=await FixtureImageAsync(Path.Combine(directory,"landscape.jpg"),5200,2600);await VM.ImportAsync([b],true,default);await VM.BackgroundImport;var second=VM.Selected!;RenderSelection();await Task.Delay(600);
    for(int frame=0;frame<60;frame++)
    {
        for(int i=0;i<12;i++)QueueWheel(120,120,frame%2==0?120:-120);
@@ -23,6 +23,8 @@ public sealed partial class MainPage
    await Task.Delay(180);
    Check(!wheelQueued && PreviewZoom.ZoomFactor is >=1 and <=8,"720 wheel samples drained with bounded zoom");
    PreviewZoom.ChangeView(120,180,2.5f,true);await Task.Delay(220);
+   for(int n=0;n<150 && originalPreviewId!=second.Photos[0].Id;n++)await Task.Delay(20);
+   Check(MainImage.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage {PixelWidth:5200, PixelHeight:2600},"Zoom uses native 5200x2600 pixels");
    var oldZoom=PreviewZoom.ZoomFactor;var oldX=PreviewZoom.HorizontalOffset;var oldY=PreviewZoom.VerticalOffset;
    Check(oldZoom>1&&oldX>0&&oldY>0,"The original viewport is zoomed and panned");
    Check(readyPreviews.ContainsKey(first.Photos[0].Id), "Previous group retains a decoded sharp preview");
@@ -66,6 +68,27 @@ public sealed partial class MainPage
            ? (sharp.Image.PixelWidth,sharp.Image.PixelHeight) : (0,0);
        Check(Math.Max(dimensions.Item1,dimensions.Item2)>=1600,
            $"Cold HEIC sharp preview {dimensions.Item1}x{dimensions.Item2} ({watch.ElapsedMilliseconds} ms including import)");
+   }
+   var batch = new List<PhotoGroup>();
+   for (int i=0;i<44;i++)
+   {
+       var g=new PhotoGroup();
+       g.Photos.Add(new Photo { Path=a, OriginalPath=a });
+       VM.Groups.Add(g);
+       batch.Add(g);
+   }
+   for(int n=0;n<400 && !batch.All(g=>HasFrame(g.Photos[0]));n++) await Task.Delay(25);
+   Check(batch.All(g=>HasFrame(g.Photos[0])), "44 nonlocal groups prepared beyond the decoded window");
+   foreach (var target in new[]{43,21,35,1,27})
+   {
+       var group=batch[target];
+       var id=group.Photos[0].Id;
+       var packedOnly=!readyPreviews.ContainsKey(id);
+       watch.Restart();
+       GroupList.SelectedItem=group;
+       while ((loadedPhotoId!=id || previewLoading) && watch.ElapsedMilliseconds<2000) await Task.Delay(4);
+       Check(loadedPhotoId==id && MainImage.Source is Microsoft.UI.Xaml.Media.Imaging.BitmapImage {PixelHeight:1600}
+           && !previewLoading, $"Jump {target}, packedOnly={packedOnly}: {watch.ElapsedMilliseconds} ms");
    }
    Check(VM.State.BatchCalls==0,"Zero API calls");File.WriteAllText(Path.Combine(directory,"result.json"),JsonSerializer.Serialize(new{Status="Passed",Checks=checks},StateStore.Json));
   }

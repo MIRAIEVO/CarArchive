@@ -113,6 +113,16 @@ public sealed class PhotoService
         catch(OperationCanceledException) { throw; }
         catch(Exception e) { if(key is not null) jobs.TryRemove(key,out _);if(photo.Path==source.Path)SetError(photo,e);return ""; }
     }
+    // Independent of the bulk thumbnail queue. Never use a cropped analysis image.
+    internal static Task<byte[]> BuildScreenPreviewAsync(string path, int edge, CancellationToken token) =>
+        Task.Run(async () =>
+        {
+            using var stream = await FileRandomAccessStream.OpenAsync(path, FileAccessMode.Read);
+            var decoder = await BitmapDecoder.CreateAsync(stream);
+            token.ThrowIfCancellationRequested();
+            return await EncodeAsync(decoder, edge, null);
+        }, token);
+
     public Task WarmClipboardEncoderAsync()=>Task.Run(async()=>{await ConnectivityImageAsync();});
     public Task<byte[]> ClipboardJpegAsync(Photo photo,CancellationToken ct)
         => AnalysisJpegAsync(photo,int.MaxValue,ct);

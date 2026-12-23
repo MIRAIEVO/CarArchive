@@ -235,3 +235,11 @@ Codex 负责归档区三个按钮的圆角正方形样式、图库「打开路�
 
 Codex 负责分类主预览、预读缓存、回归验证与便携包。
 - Debug 隔离验证通过 240 次切组、720 次滚轮输入和目录预读回归。命中时首张高清图约 27–32 ms。HEIC 副本首次读取约 580 ms（含导入），期间无低清缩略图。便携包启动及 SHA-256 已核对。
+
+## 2.1.5
+
+Codex 负责分类预览调度、原图缩放、验证、版本和发布。
+
+- dotnet run --project CarArchive.Tests -c Release -p:NuGetAudit=false 通过 222/222。Debug x64 --verify-no-flash 和 --verify-categories 使用隔离 Data 通过。
+- 720 次滚轮、5200×2600 原像素、240 次切换、44 个合成分组预热后 5 次跳转至主图赋值 47–70 ms，HEIC 副本首次导入约 1042 ms。未测休眠硬盘。
+- scripts/Package-Portable.ps1 -Version 2.1.5 -OutputDirectory artifacts/release-v2.1.5 -NoRestore

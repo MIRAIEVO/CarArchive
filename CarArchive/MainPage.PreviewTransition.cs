@@ -58,7 +58,7 @@ public sealed partial class MainPage
         }
         ShowTransition(PreviewTransitionCover, PreviewSurface);
         await NextLayoutFrameAsync();
-        if (version == previewVersion) await NextLayoutFrameAsync();
+
     }
 
     private void BeginThumbnailTransition()
@@ -113,11 +113,9 @@ public sealed partial class MainPage
         if (categoryClosed || !isCurrent() || cover.Visibility != Visibility.Visible) return;
         await NextLayoutFrameAsync();
         if (categoryClosed || !isCurrent()) return;
-        await NextLayoutFrameAsync();
-        if (categoryClosed || !isCurrent()) return;
         if (UiMotion.Enabled)
         {
-            UiMotion.Fade(cover, 1, 0, 100);
+            UiMotion.Fade(cover, 1, 0, cover == PreviewTransitionCover ? 55 : 100);
             await Task.Delay(110);
         }
         if (!categoryClosed && isCurrent()) ClearTransition(cover);

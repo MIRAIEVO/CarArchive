@@ -181,7 +181,7 @@ public sealed partial class MainPage
     }
     private void InitializeMergeTracking()
     {
-        if(VisualChild<ScrollViewer>(GroupList) is { } scroll) {mergeScroll=scroll;scroll.ViewChanged+=(_,_)=>UpdateMergeSelection();}
+        if(VisualChild<ScrollViewer>(GroupList) is { } scroll) {mergeScroll=scroll;scroll.ViewChanged+=(_,e)=> { UpdateMergeSelection(); if(!e.IsIntermediate) ScheduleLookahead(); };}
         GroupList.SizeChanged+=(_,_)=>UpdateMergeSelection();
         GroupList.ContainerContentChanging+=(_,_)=>DispatcherQueue.TryEnqueue(UpdateMergeSelection);
     }
