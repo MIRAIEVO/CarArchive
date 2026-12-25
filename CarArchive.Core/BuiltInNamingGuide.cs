@@ -77,7 +77,7 @@ internal static class NamingPolicies
         new() { Brand="Mercedes-Maybach",Suffix="{code} {phase}",ModelConvention="MercedesFullSeries",Description="独立Maybach品牌；代号；完整车系前缀，如S-Class S580" },
         new() { Brand="Mercedes-AMG",Suffix="{code} {phase}",ModelConvention="AMG",Description="独立AMG品牌；代号；去重复AMG；不把AMG-Line归为AMG" },
         new() { Brand="Porsche",ModelConvention="Porsche",Description="718/911/Cayman/Boxster使用代号；其他车系默认代次；911中改前基础代号，中改后.2" },
-        new() { Brand="Rolls-Royce",ModelConvention="RollsRoyce",Description="现代世代不计入旧车；老车生产年代；Phantom罗马数字" }
+        new() { Brand="Rolls-Royce",ModelConvention="RollsRoyce",Description="Phantom 罗马数字；其他车系统一使用序数代次" }
     ];
     public static NamingBrandPolicy? For(string brand,NamingGuide guide)
         => guide.BrandPolicies.FirstOrDefault(p=>CanonicalBrand(p.Brand)==CanonicalBrand(brand));

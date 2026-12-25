@@ -243,3 +243,11 @@ Codex 负责分类预览调度、原图缩放、验证、版本和发布。
 - dotnet run --project CarArchive.Tests -c Release -p:NuGetAudit=false 通过 222/222。Debug x64 --verify-no-flash 和 --verify-categories 使用隔离 Data 通过。
 - 720 次滚轮、5200×2600 原像素、240 次切换、44 个合成分组预热后 5 次跳转至主图赋值 47–70 ms，HEIC 副本首次导入约 1042 ms。未测休眠硬盘。
 - scripts/Package-Portable.ps1 -Version 2.1.5 -OutputDirectory artifacts/release-v2.1.5 -NoRestore
+
+## 2.1.6
+
+Codex 负责剪贴板、崩溃诊断、Rolls-Royce 与 Audi 命名、打包优化和发布。
+- 近三天两份 2.1.5 日志与 Windows 事件匹配，Microsoft.UI.Xaml.dll + 0x3d1699，0xC000027B，WER 8000FFFF。拆组后缩放和建议弹窗附近，缺原生栈，采取防御性修复，无法确认唯一根因。
+- dotnet run --project CarArchive.Tests -c Release -p:NuGetAudit=false 223/223。Debug x64 --verify-no-flash 与 --verify-categories 使用隔离数据通过。DataPackage 模拟立即读取 2600×1300 裁剪图，提交耗时 6 ms，未向 Google 上传。720 次滚轮、240 次切组、预热跳转 27–54 ms。
+- CarArchive.Tools refresh-shipped 5456/5457，唯一差异是 BMW 目录重复 Coupe。未修改原目录。
+- scripts/Package-Portable.ps1 -Version 2.1.6 -OutputDirectory artifacts/release-v2.1.6 -NoRestore。整包 219673074 字节，主程序和图库启动响应正常。仅上传整包和对应 SHA-256。

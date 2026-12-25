@@ -15,6 +15,23 @@ public sealed partial class MainPage
   {
    var a=await FixtureImageAsync(Path.Combine(directory,"portrait.jpg"),800,1600);await VM.ImportAsync([a],true,default);await VM.BackgroundImport;var first=VM.Selected!;RenderSelection();await Task.Delay(600);
    var b=await FixtureImageAsync(Path.Combine(directory,"landscape.jpg"),5200,2600);await VM.ImportAsync([b],true,default);await VM.BackgroundImport;var second=VM.Selected!;RenderSelection();await Task.Delay(600);
+   Windows.ApplicationModel.DataTransfer.DataPackage? copy=null;
+   clipboardWriter=p=>copy=p;
+   second.Photos[0].Crop=new(.25,.25,.5,.5);
+   var copyWatch=System.Diagnostics.Stopwatch.StartNew();
+   var preparing=CopyVerificationAsync();
+   Check(copy!=null,$"Clipboard supplied synchronously in {copyWatch.ElapsedMilliseconds} ms");
+   var view=copy!.GetView();
+   var bitmap=view.GetBitmapAsync();
+   var files=view.GetStorageItemsAsync();
+   using(var stream=await (await bitmap).OpenReadAsync())
+   {
+       var decoder=await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+       Check(decoder.PixelWidth==2600 && decoder.PixelHeight==1300,"Immediate paste resolves current full-resolution crop");
+   }
+   Check((await files).Count==1 && (await view.GetTextAsync()).Contains("JSON"),"Immediate file and prompt paste");
+   await preparing;
+   second.Photos[0].Crop=null;
    for(int frame=0;frame<60;frame++)
    {
        for(int i=0;i<12;i++)QueueWheel(120,120,frame%2==0?120:-120);

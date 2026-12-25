@@ -9,16 +9,70 @@ public sealed partial class MainPage
     private Action<DataPackage> clipboardWriter=Clipboard.SetContent;
     private async Task WarmClipboardAsync() {try {await VM.Images.WarmClipboardEncoderAsync();await Task.Run(()=>{var package=new DataPackage();package.RequestedOperation=DataPackageOperation.Copy;_ = Clipboard.IsHistoryEnabled();});}catch{}}
 
+    private long clipboardRevision;
+
     private async Task CopyVerificationAsync()
     {
-        CapturePreviewVideoPosition();var group=RequireGroup();var photos=group.Photos.Where(p=>!p.Excluded && p.Crop is not null).Select(p=>p.Snapshot()).ToList();
-        var prompt=BuildVerificationPrompt(group.Confirmed);
-        if(photos.Count==0) photos=UploadSelection.Select(group);
-        var directory=Path.Combine(ViewModels.MainViewModel.DataDirectory,"clipboard",group.Id);Directory.CreateDirectory(directory);
-        VM.Status="正在准备框选图片…";await Task.Yield();var files=new List<IStorageItem>();
-        foreach(var photo in photos) { var file=Path.Combine(directory,Guid.NewGuid().ToString("N")+".jpg");await File.WriteAllBytesAsync(file,await VM.Images.ClipboardJpegAsync(photo,default));files.Add(await StorageFile.GetFileFromPathAsync(file)); }
-        var package=new DataPackage();package.SetStorageItems(files);package.SetText(prompt);clipboardWriter(package);
-        VM.Status=$"已复制 {files.Count} 张验证图片及提示词；可粘贴到 Gemini 网页，若未带文字请再点复制提示词。未调用 API。";
+        CapturePreviewVideoPosition();
+        var group = RequireGroup();
+        var photos = group.Photos.Where(p => !p.Excluded && p.Crop is not null).Select(p => p.Snapshot()).ToList();
+        if (photos.Count == 0) photos = UploadSelection.Select(group).Select(p => p.Snapshot()).ToList();
+        if (photos.Count == 0) throw new InvalidOperationException("没有可复制的图片。");
+
+        var revision = ++clipboardRevision;
+        var directory = Path.Combine(ViewModels.MainViewModel.DataDirectory, "clipboard", group.Id);
+        var images = VM.Images;
+        // Publish ownership before the first await. Consumers wait for this snapshot, never the last copy.
+        var files = new Lazy<Task<IReadOnlyList<IStorageItem>>>(() => Task.Run(async () =>
+        {
+            Directory.CreateDirectory(directory);
+            var result = new List<IStorageItem>();
+            foreach (var photo in photos)
+            {
+                var path = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".jpg");
+                await File.WriteAllBytesAsync(path, await images.ClipboardJpegAsync(photo, default));
+                result.Add(await StorageFile.GetFileFromPathAsync(path));
+            }
+            return (IReadOnlyList<IStorageItem>)result.AsReadOnly();
+        }));
+        var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+        package.SetText(BuildVerificationPrompt(group.Confirmed));
+        package.SetDataProvider(StandardDataFormats.StorageItems, request => SupplyClipboard(request, files.Value, false));
+        if (photos.Count == 1)
+            package.SetDataProvider(StandardDataFormats.Bitmap, request => SupplyClipboard(request, files.Value, true));
+        clipboardWriter(package);
+        CrashJournal.Trace("Clipboard.Published", group.Id, photos.Count);
+        VM.Status = "已提交剪贴板，可立即粘贴。";
+        try
+        {
+            await files.Value;
+            CrashJournal.Trace("Clipboard.Ready", group.Id, photos.Count);
+            if (revision == clipboardRevision && displayed == group)
+                VM.Status = $"已复制 {photos.Count} 张验证图片及提示词。未调用 API。";
+        }
+        catch (Exception error)
+        {
+            CrashJournal.Fault("Clipboard.Encode", error, group.Id);
+            if (revision == clipboardRevision) VM.Status = "图片复制失败，请检查原图后重试。";
+        }
+    }
+
+    private static async void SupplyClipboard(DataProviderRequest request, Task<IReadOnlyList<IStorageItem>> files, bool bitmap)
+    {
+        DataProviderDeferral? deferral = null;
+        try
+        {
+            deferral = request.GetDeferral();
+            var items = await files.ConfigureAwait(false);
+            if (bitmap) request.SetData(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromFile((StorageFile)items[0]));
+            else request.SetData(items);
+        }
+        catch (Exception error) { CrashJournal.Fault("Clipboard.Provider", error); }
+        finally
+        {
+            try { deferral?.Complete(); }
+            catch (Exception error) { CrashJournal.Fault("Clipboard.Deferral", error); }
+        }
     }
 
     private static string BuildVerificationPrompt(CarIdentity identity)=>$"""
@@ -35,6 +89,7 @@ public sealed partial class MainPage
     private void CopyVerificationPrompt_Click(object sender,RoutedEventArgs e)
     {
         if(VM.Selected is not { } group){VM.Status="请先选择分组。";return;}
+        ++clipboardRevision;
         var package=new DataPackage();package.SetText(BuildVerificationPrompt(group.Confirmed));clipboardWriter(package);
         VM.Status="验证提示词已复制。";
     }

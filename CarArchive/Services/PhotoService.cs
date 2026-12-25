@@ -202,6 +202,15 @@ public sealed class PhotoService
         var rawWidth=Math.Max(1u,(uint)Math.Round(decoder.PixelWidth*ratio));
         var rawHeight=Math.Max(1u,(uint)Math.Round(decoder.PixelHeight*ratio));
         var transform=new BitmapTransform { ScaledWidth=rawWidth,ScaledHeight=rawHeight,InterpolationMode=BitmapInterpolationMode.Linear };
+        if (crop is not null && orientation == 1 && ratio == 1)
+        {
+            // WIC can clip directly in source pixels without a full BGRA allocation and second copy.
+            var bounds = CropBounds(rawWidth, rawHeight, crop);
+            transform.Bounds = bounds;
+            var region = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, transform,
+                ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.ColorManageToSRgb);
+            return await ImageAsync(region.DetachPixelData(), bounds.Width, bounds.Height, encoderId ?? BitmapEncoder.JpegEncoderId);
+        }
         var decoded=await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8,BitmapAlphaMode.Ignore,transform,ExifOrientationMode.IgnoreExifOrientation,ColorManagementMode.ColorManageToSRgb);
         var pixels=Orient(decoded.DetachPixelData(),rawWidth,rawHeight,orientation,out var width,out var height);
         if(crop is not null) pixels=Crop(pixels,ref width,ref height,crop);
@@ -245,12 +254,18 @@ public sealed class PhotoService
         }
         return result;
     }
-    private static byte[] Crop(byte[] source,ref uint width,ref uint height,CropRect crop)
+    private static BitmapBounds CropBounds(uint width,uint height,CropRect crop)
     {
         var x=(uint)Math.Clamp(Math.Round(crop.X*width),0,width-1);
         var y=(uint)Math.Clamp(Math.Round(crop.Y*height),0,height-1);
         var cropWidth=(uint)Math.Clamp(Math.Round(crop.Width*width),1,width-x);
         var cropHeight=(uint)Math.Clamp(Math.Round(crop.Height*height),1,height-y);
+        return new BitmapBounds { X=x, Y=y, Width=cropWidth, Height=cropHeight };
+    }
+    private static byte[] Crop(byte[] source,ref uint width,ref uint height,CropRect crop)
+    {
+        var bounds = CropBounds(width,height,crop);
+        var (x,y,cropWidth,cropHeight) = (bounds.X,bounds.Y,bounds.Width,bounds.Height);
         var result=new byte[checked((int)(cropWidth*cropHeight*4))];
         for(uint row=0;row<cropHeight;row++)
             System.Buffer.BlockCopy(source,checked((int)(((y+row)*width+x)*4)),result,checked((int)(row*cropWidth*4)),checked((int)(cropWidth*4)));

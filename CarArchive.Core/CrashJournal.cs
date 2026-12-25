@@ -26,6 +26,7 @@ public sealed class CrashJournal : IDisposable
     private InteropFailure? lastInteropFailure;
     private readonly DateTimeOffset startedAt=DateTimeOffset.UtcNow;
     private long uiHeartbeat;
+    private int checkpointQueued;
     private long activityVersion;
     private long flushedVersion=-1;
     private bool closed,crashed;
@@ -63,6 +64,17 @@ public sealed class CrashJournal : IDisposable
             actions.Enqueue(new(DateTimeOffset.Now,Environment.CurrentManagedThreadId,action[..Math.Min(action.Length,160)],group,count));
             activityVersion++;
         }
+        // Preserve sub-second native failures without doing file I/O on the dispatcher.
+        if ((action.StartsWith("Preview.Zoom",StringComparison.Ordinal) || action.StartsWith("Preview.Native",StringComparison.Ordinal)
+             || action.StartsWith("Suggestions.",StringComparison.Ordinal) || action.StartsWith("Clipboard.",StringComparison.Ordinal)
+             || action=="Photos.Split") && Interlocked.Exchange(ref checkpointQueued,1)==0)
+            _=CheckpointAsync();
+    }
+    private async Task CheckpointAsync()
+    {
+        await Task.Delay(75).ConfigureAwait(false);
+        Interlocked.Exchange(ref checkpointQueued,0);
+        Flush();
     }
     public void PulseUi()=>Interlocked.Exchange(ref uiHeartbeat,DateTimeOffset.UtcNow.UtcTicks);
     public void ObserveInteropFailure(Exception error)
@@ -118,10 +130,12 @@ public sealed class CrashJournal : IDisposable
         var pulse=Interlocked.Read(ref uiHeartbeat);
         var now=DateTimeOffset.UtcNow;
         var heartbeat=pulse==0?(DateTimeOffset?)null:new DateTimeOffset(pulse,TimeSpan.Zero);
-        return JsonSerializer.Serialize(new { Version=4,StartedProcess=Environment.ProcessId,StartedAt=startedAt,
+        return JsonSerializer.Serialize(new { Version=5,StartedProcess=Environment.ProcessId,StartedAt=startedAt,
             CheckpointAt=now,LastUiHeartbeat=heartbeat,UiHeartbeatAgeMs=(now-heartbeat)?.TotalMilliseconds,UiThread=uiThread,
             AppVersion=System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(),OS=Environment.OSVersion.VersionString,
             Runtime=Environment.Version.ToString(),MemoryBytes=process.WorkingSet64,PrivateBytes=process.PrivateMemorySize64,
+            ManagedBytes=GC.GetTotalMemory(false),Handles=process.HandleCount,
+            LastActionAgeMs=recent.Length==0?(double?)null:(now-recent[^1].At).TotalMilliseconds,
             LastObservedUiInteropFailure=interop,RecentActions=recent },StateStore.Json);
     }
     private void AttachLauncherReports()

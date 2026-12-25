@@ -118,7 +118,7 @@ public static class NamingGuideBuilder
         if(brand=="rolls royce")
         {
             entry.Style=entry.Family.Equals("Phantom",StringComparison.OrdinalIgnoreCase)?"{roman} {phase}":
-                Regex.IsMatch(entry.Family,@"^Silver\b|^Corniche$|^Camargue$|^Twenty$|^Wraith \d",RegexOptions.IgnoreCase) || entry.ProductionYears.Length>0 && int.Parse(entry.ProductionYears[..4])<2003?"{years} {phase}":"{generation} {phase}";
+                "{generation} {phase}";
         }
         if(brand=="porsche" && entry.Family=="911")
         {
@@ -160,7 +160,7 @@ public static class NamingGuideBuilder
             var brand=System.IO.Path.GetFileName(path);
             var recognized=brand.Equals("Audi",StringComparison.OrdinalIgnoreCase) && text.Contains("Quattro",StringComparison.OrdinalIgnoreCase) && text.Contains("A4",StringComparison.OrdinalIgnoreCase)
                 || brand.Equals("BMW",StringComparison.OrdinalIgnoreCase) && text.Contains("LCI",StringComparison.OrdinalIgnoreCase)
-                || brand.Equals("Rolls-Royce",StringComparison.OrdinalIgnoreCase) && text.Contains("现代",StringComparison.Ordinal) && text.Contains("生产",StringComparison.Ordinal)
+                || brand.Equals("Rolls-Royce",StringComparison.OrdinalIgnoreCase) && text.Contains("幻影",StringComparison.Ordinal) && text.Contains("罗马数字",StringComparison.Ordinal) && text.Contains("其他车型",StringComparison.Ordinal)
                 || brand.Equals("Ferrari",StringComparison.OrdinalIgnoreCase) && text.Contains("不添加",StringComparison.Ordinal)
                 || brand.Equals("Porsche",StringComparison.OrdinalIgnoreCase) && text.Contains("718",StringComparison.Ordinal) && text.Contains("代号",StringComparison.Ordinal)
                 || brand.Equals("McLaren",StringComparison.OrdinalIgnoreCase) && text.Contains("不写Coupe",StringComparison.OrdinalIgnoreCase)

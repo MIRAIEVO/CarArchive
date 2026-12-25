@@ -55,7 +55,7 @@ public static class NamingGuideStore
             ["default","全部未收录车系","*","*","*","{generation} {phase}","去品牌，从车系／型号开始","已确认时去重补齐","0","代次缺失时留空提示","","","完整营销名称／完整型号；保留车型、套件、特别版；Body仅展示；Pre-Facelift省略","Facelift / Late","Model Sport Coupe Anniversary Edition (3rd Facelift)"],
             ["Audi-policy","Audi","A4/A5/A6/A7/A8及衍生","*","*","{code} {phase}","","按车型规则","","补充要求优先","","","B/C/D常用代号；其他Audi用基础车系代次；去驱动quattro；RS3/A8L格式","Facelift / Late","A4 Avant (B9 Facelift)"],
             ["BMW-policy","BMW","*","*","*","按车型规则","","已确认时去重补齐","","补充要求优先","","","Facelift替换为LCI；保留 xDrive、M xDrive、xDrive40i 等原有标识","LCI / Late","M3 Competition Sedan (G80 LCI)"],
-            ["Rolls-policy","Rolls-Royce","Phantom / 其他现代 / 其他老车","*","*","{roman} / {generation} / {years}","","已确认时去重补齐","","用户明确要求","","","Phantom保留VII/VIII；其他现代用现代代次；其他老车用生产年份范围","Facelift / Late","Phantom (VIII)"],
+            ["Rolls-policy","Rolls-Royce","Phantom / 其他车系","*","*","{roman} / {generation}","","已确认时去重补齐","","用户明确要求","","","Phantom 用罗马数字；其他车系统一用序数代次","Facelift / Late","Phantom (VIII)"],
             ["Mercedes-policy","Mercedes-Benz / Mercedes-AMG / Mercedes-Maybach","*","*","*","按车型规则","去品牌，不恢复旧Benz前缀","已确认时去重补齐","","当前实际品牌目录优先于已不存在的映射","","","省略4MATIC/4MATIC+；旧名称仅作为后缀依据，不缩短完整型号","Facelift / Late","S 580 (W223)"],
             ["Porsche911-policy","Porsche","911","*","*","{code}","","已确认时去重补齐","","用户最新要求优先于历史格式","","","996/997/991/992：中改前基础代号，不写.1；中改后.2，不另加Facelift；早期其他代号保留，不推测.2","以.2表示中改","911 Carrera GTS Cabriolet (992.2)"]
         ];

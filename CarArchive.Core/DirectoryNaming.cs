@@ -14,6 +14,14 @@ internal static class DirectoryNaming
         return badge.Groups[1].Value switch {"4" or "5"=>"B","6" or "7"=>"C","8"=>"D",_=>""};
     }
 
+    public static string AudiLine(string model)
+    {
+        var seen=false;
+        return NamingText.Clean(Regex.Replace(model,
+            @"\bS[ _-]?line\b(?:[ -]+(?:(?:sports?|exterior|interior)[ -]+)*(?:package|paket|pack)\b)?",
+            m => { if(seen) return ""; seen=true; return "S-line"; }, IgnoreCase));
+    }
+
     public static string AudiModel(string model)
     {
         model=Regex.Replace(model,@"^RS\s*Q\s*(\d)","RS Q$1",IgnoreCase);
@@ -22,7 +30,7 @@ internal static class DirectoryNaming
         model=Regex.Replace(model,@"\b([AS]\d)\s+L\b","$1L",IgnoreCase);
         if (Regex.IsMatch(model,@"^(?:A|S|RS)[46]L?(?:\s|$)",IgnoreCase))
             model=Regex.Replace(model,@"\bSedan\b"," ",IgnoreCase);
-        return NamingText.Clean(model);
+        return AudiLine(model);
     }
 
     public static CarIdentity NamingIdentity(CarIdentity identity,string brand)

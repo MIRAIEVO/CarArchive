@@ -25,19 +25,31 @@ public sealed partial class MainPage
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering+=ApplyWheel;
     }
 
+    private int wheelDispatchVersion = -1;
     private int wheelDelta;
     private double wheelX,wheelY;
     private bool wheelQueued;
     private void ResetWheel()
     {
         if(wheelQueued) Microsoft.UI.Xaml.Media.CompositionTarget.Rendering-=ApplyWheel;
-        wheelQueued=false;wheelDelta=0;
+        wheelQueued=false;wheelDelta=0;wheelDispatchVersion=-1;
     }
     private void ApplyWheel(object? sender,object args)
     {
-        var delta=wheelDelta;
-        ResetWheel();
-        if(categoryClosed || !PreviewZoom.IsLoaded || !PreviewHost.IsHitTestVisible || drawing || delta==0)return;
+        // ChangeView can synchronously raise ViewChanged. Never mutate layout inside Rendering.
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering-=ApplyWheel;
+        var version=wheelDispatchVersion=previewVersion;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            if (wheelDispatchVersion != version || version != previewVersion || categoryClosed) return;
+            var delta=wheelDelta;
+            ResetWheel();
+            ApplyWheelDelta(delta);
+        })) ResetWheel();
+    }
+    private void ApplyWheelDelta(int delta)
+    {
+        if(categoryClosed || !PreviewZoom.IsLoaded || PreviewZoom.XamlRoot is null || PreviewHost.ActualWidth<=0 || PreviewHost.ActualHeight<=0 || currentPhoto?.Id!=loadedPhotoId || !PreviewHost.IsHitTestVisible || drawing || delta==0)return;
         try
         {
             var old=PreviewZoom.ZoomFactor;
@@ -45,7 +57,8 @@ public sealed partial class MainPage
                 (float)(old*Math.Pow(1.2,delta/120d)),wheelX,wheelY,PreviewHost.ActualWidth,PreviewHost.ActualHeight,PreviewZoom.ViewportWidth,PreviewZoom.ViewportHeight);
             if(anchor.Zoom==old || !double.IsFinite(anchor.X+anchor.Y))return;
             CrashJournal.Trace("Preview.Zoom",displayed?.Id,(int)(anchor.Zoom*100));
-            PreviewZoom.ChangeView(anchor.X,anchor.Y,anchor.Zoom,true);
+            var changed=PreviewZoom.ChangeView(anchor.X,anchor.Y,anchor.Zoom,true);
+            CrashJournal.Trace(changed?"Preview.Zoom.Applied":"Preview.Zoom.Deferred",displayed?.Id,previewVersion);
         }
         catch(Exception error){CrashJournal.Fault("Preview.Wheel",error,displayed?.Id);}
     }
@@ -73,10 +86,17 @@ public sealed partial class MainPage
         {
             token.ThrowIfCancellationRequested();
             if(version!=previewVersion || PreviewZoom.ZoomFactor<=1 || categoryClosed)return;
-            var image=await ReadPreviewBitmapAsync(photo.Path,displayed?.Id,version,token,true);
+            var path=photo.Path;
+            CrashJournal.Trace("Preview.Native.Begin",displayed?.Id,version);
+            var image=await ReadPreviewBitmapAsync(path,displayed?.Id,version,token,true);
             while(drawing && version==previewVersion)await Task.Delay(16,token);
-            if(version==previewVersion && currentPhoto?.Id==photo.Id && PreviewZoom.ZoomFactor>1)
-            {MainImage.Source=image;originalPreviewId=photo.Id;DrawSavedCrop();}
+            if(!categoryClosed && version==previewVersion && currentPhoto?.Id==photo.Id &&
+               photo.Path==path && MainImage.IsLoaded && PreviewZoom.ZoomFactor>1)
+            {
+                CrashJournal.Trace("Preview.Native.Assign",displayed?.Id,Math.Max(image.PixelWidth,image.PixelHeight));
+                MainImage.Source=image;originalPreviewId=photo.Id;DrawSavedCrop();
+                CrashJournal.Trace("Preview.Native.Ready",displayed?.Id,version);
+            }
         }
         catch(OperationCanceledException) { }
         catch(System.Exception error) { CrashJournal.Fault("Preview.ZoomDecode",error);if(version==previewVersion)VM.Status="原图缩放不可用："+error.Message; }

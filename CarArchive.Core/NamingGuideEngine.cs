@@ -138,9 +138,7 @@ public static class NamingGuideEngine
         {
             if(family.Equals("Phantom",StringComparison.OrdinalIgnoreCase))
             { if(aliasGeneration.Select(e=>e.Generation).Distinct().Count()==1 && aliasGeneration.Count>0) { var mapped=aliasGeneration[0].Generation;if(generation.Length>0 && generation!=mapped) warnings.Add("Phantom代号对应的指南代次与返回字段不同，请核对");generation=mapped; }style="{roman} {phase}";reason+="；Phantom 保留罗马数字代次"; }
-            else if(Regex.IsMatch(family,@"^Silver\b|^Corniche$|^Camargue$|^Twenty$|^Wraith \d",RegexOptions.IgnoreCase) || years.Length>0 && int.Parse(years[..4])<2003)
-            { style="{years} {phase}";reason+="；老款 Rolls-Royce 使用生产年份范围"; }
-            else { style="{generation} {phase}";reason+="；现代 Rolls-Royce 代次"; }
+            else { style="{generation} {phase}";reason+="；Rolls-Royce 非幻影车系统一采用代次"; }
         }
 
         if(porsche911)
@@ -197,7 +195,13 @@ public static class NamingGuideEngine
             // Mandatory conventions also run after legacy spelling/package rules, so old names cannot undo them.
             model=Regex.Replace(model,@"\bRS\s+(\d)","RS$1",RegexOptions.IgnoreCase);
             model=Regex.Replace(model,@"\b([AS]\d)\s+L\b","$1L",RegexOptions.IgnoreCase);
-            model=Regex.Replace(model,@"\bS[ -]line\b","S-line",RegexOptions.IgnoreCase);
+            model=DirectoryNaming.AudiLine(model);
+        }
+        if(b=="rolls royce")
+        {
+            model=Regex.Replace(model,@"\bExtended Wheelbase\b","EWB",RegexOptions.IgnoreCase);
+            model=Regex.Replace(model,@"^Black Badge (Ghost|Cullinan|Dawn|Wraith|Spectre)( Series II)?\b","$1$2 Black Badge",RegexOptions.IgnoreCase);
+            model=Regex.Replace(model,@"^(Ghost|Cullinan) (Black Badge|EWB) Series II\b","$1 Series II $2",RegexOptions.IgnoreCase);
         }
         if(b=="bmw") model=Regex.Replace(model,"Coupé","Coupe",RegexOptions.IgnoreCase);
         model=NamingPolicies.SampleSpelling(NamingPolicies.Model(model,family,policy),brand,family);
@@ -237,6 +241,8 @@ public static class NamingGuideEngine
             var oldParts=Regex.Match(remembered.Name,@"^(.*?)(?:\s+\(([^()]*)\))?$");
             if(oldParts.Groups[2].Value!=suffix || NamingPolicies.SampleSpelling(NamingPolicies.Model(oldParts.Groups[1].Value,family,policy),brand,family)!=oldParts.Groups[1].Value) return generated;
         }
+        if(b=="audi" && DirectoryNaming.AudiLine(remembered.Name)!=remembered.Name) return generated;
+        if(b=="rolls royce" && remembered.Name!=generated.Name && !remembered.Name.EndsWith("("+suffix+")",StringComparison.Ordinal)) return generated;
         return remembered;
     }
 

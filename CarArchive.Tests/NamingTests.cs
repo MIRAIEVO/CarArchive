@@ -188,11 +188,21 @@ static class NamingTests
             Check(NamingGuideEngine.Generate(new() { Brand="Audi",Series="Sport Quattro",Variant="Sport Quattro Concept",Generation="1st" },state).Name=="Sport Quattro Concept (1st)");
             return Task.CompletedTask;
         });
-        test("Naming: Phantom remains roman, modern Rolls-Royce ordinal, classic production range or visible warning",()=> {
+        test("Naming: Phantom remains roman, all other Rolls-Royce use ordinals",()=> {
             Check(NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Phantom",Variant="Phantom EWB",Generation="7th Generation",Phase="Facelift" },new()).Name=="Phantom EWB (VII Facelift)");
             Check(NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Ghost",Variant="Ghost",Generation="2nd" },new()).Name=="Ghost (2nd)");
-            Check(NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Silver Spirit",Variant="Silver Spirit",Generation="1st",ProductionYears="1980–1989" },new()).Name=="Silver Spirit (1980-1989)");
-            var result=NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Silver Spirit",Variant="Silver Spirit",Generation="1st" },new());Check(result.Name=="Silver Spirit" && result.Warnings.Count>0);return Task.CompletedTask;
+            Check(NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Silver Spirit",Variant="Silver Spirit",Generation="1st",ProductionYears="1980–1989" },new()).Name=="Silver Spirit (1st)");
+            var result=NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Silver Spirit",Variant="Silver Spirit",Generation="1st" },new());Check(result.Name=="Silver Spirit (1st)");
+            Check(NamingGuideEngine.Generate(new() { Brand="Rolls-Royce",Series="Corniche",Variant="Corniche",Generation="5th",ProductionYears="2000-2002" },new()).Name=="Corniche (5th)");
+            return Task.CompletedTask;
+        });
+        test("Audi S-line package appears once",()=>{
+            foreach(var package in new[]{"S-line Sports Package","S line Sport Package","S-Line package","S line Paket"})
+            {
+                var name=NamingGuideEngine.Generate(new() {Brand="Audi",Series="A6",Variant="A6 S-line",Package=package,Code="C8"},new()).Name;
+                Check(name=="A6 S-line (C8)");
+            }
+            return Task.CompletedTask;
         });
         test("Naming: BMW M Sport wording follows the catalog and is appended at most once",()=> {
             var state=new WorkspaceState();var guide=Build(Area(),state,("BMW","6 Series 640i Gran Coupe M Sport (F06)",new() { Brand="BMW",Series="6 Series",Variant="640i Gran Coupe",Package="M Sport Package",Code="F06",Generation="3rd" }));

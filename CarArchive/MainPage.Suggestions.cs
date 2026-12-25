@@ -44,11 +44,20 @@ public sealed partial class MainPage
         if(suggestionsList is not null) return;
         suggestionsList=new ListView { IsItemClickEnabled=true,SelectionMode=ListViewSelectionMode.Single,MaxHeight=200,IsTabStop=false,AllowFocusOnInteraction=false,Padding=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch };
         var style=new Style(typeof(ListViewItem));style.Setters.Add(new Setter(ListViewItem.MinHeightProperty,40d));style.Setters.Add(new Setter(ListViewItem.PaddingProperty,new Thickness(8,3,8,3)));style.Setters.Add(new Setter(ListViewItem.CornerRadiusProperty,new CornerRadius(4)));style.Setters.Add(new Setter(ListViewItem.IsTabStopProperty,false));style.Setters.Add(new Setter(ListViewItem.AllowFocusOnInteractionProperty,false));suggestionsList.ItemContainerStyle=style;
-        suggestionsList.ItemClick+=(_,e)=> { if(suggestionOwner is { } owner && e.ClickedItem is CategorySuggestion item) AcceptSuggestion(owner,item); };
+        suggestionsList.ItemClick+=(_,e)=>
+        {
+            if(suggestionOwner is not { } owner || e.ClickedItem is not CategorySuggestion item) return;
+            var group=displayed;
+            // Do not detach the presenter in ListView's own item dispatch.
+            DispatcherQueue.TryEnqueue(()=> {if(!categoryClosed && displayed==group) AcceptSuggestion(owner,item);});
+        };
+        suggestionsFlyout.AreOpenCloseAnimationsEnabled=false;
+        suggestionsFlyout.Opened+=(_,_)=>CrashJournal.Trace("Suggestions.Opened",displayed?.Id,suggestionResults.Count);
         suggestionsFlyout.Content=suggestionsList;
         var presenter=new Style(typeof(FlyoutPresenter));presenter.Setters.Add(new Setter(FlyoutPresenter.PaddingProperty,new Thickness(6)));presenter.Setters.Add(new Setter(FlyoutPresenter.CornerRadiusProperty,new CornerRadius(8)));presenter.Setters.Add(new Setter(FlyoutPresenter.MinWidthProperty,0d));presenter.Setters.Add(new Setter(FlyoutPresenter.MaxWidthProperty,600d));suggestionsFlyout.FlyoutPresenterStyle=presenter;
         suggestionsFlyout.Closed+=(_,_)=>
         {
+            CrashJournal.Trace("Suggestions.Closed",displayed?.Id);
             suggestionClosing=false;suggestionOwner=null;suggestionResults=[];
             var next=pendingSuggestionOpen;pendingSuggestionOpen=null;pendingSuggestionOwner=null;
             if(next is not null) DispatcherQueue.TryEnqueue(()=>next());
@@ -76,7 +85,7 @@ public sealed partial class MainPage
     private void HideSuggestionFlyout()
     {
         try { suggestionsFlyout.Hide(); }
-        catch (COMException error) when (error.HResult==unchecked((int)0x80070490))
+        catch (COMException error) when (error.HResult==unchecked((int)0x80070490) || error.HResult==unchecked((int)0x8000FFFF))
         { ResetSuggestionAfterInteropFailure("Suggestions.Hide",error); }
     }
     private void ResetSuggestionAfterInteropFailure(string phase,COMException error)
@@ -103,7 +112,7 @@ public sealed partial class MainPage
         var group=displayed?.Id;var version=++suggestionRequestVersion;
         Rect bounds;
         try { bounds=input.TransformToVisual(this).TransformBounds(new Rect(0,0,input.ActualWidth,input.ActualHeight)); }
-        catch (COMException error) when (error.HResult==unchecked((int)0x80070490))
+        catch (COMException error) when (error.HResult==unchecked((int)0x80070490) || error.HResult==unchecked((int)0x8000FFFF))
         { CrashJournal.Fault("Suggestions.Bounds",error,group);return; }
         var available=XamlRoot.Size.Width;var desired=Math.Min(420,Math.Max(input.ActualWidth,260));
         var placement=bounds.Left>=250?FlyoutPlacementMode.LeftEdgeAlignedTop:available-bounds.Right>=250?FlyoutPlacementMode.RightEdgeAlignedTop:FlyoutPlacementMode.BottomEdgeAlignedLeft;
@@ -114,7 +123,7 @@ public sealed partial class MainPage
         if(keep)
         {
             try { UpdateSuggestionItems(box,matches,width,height); }
-            catch (COMException error) when (error.HResult==unchecked((int)0x80070490))
+            catch (COMException error) when (error.HResult==unchecked((int)0x80070490) || error.HResult==unchecked((int)0x8000FFFF))
             { ResetSuggestionAfterInteropFailure("Suggestions.Refresh",error);HideSuggestionFlyout(); }
             return;
         }
@@ -130,16 +139,18 @@ public sealed partial class MainPage
             // Native placement, clipping and transitions honor the current theme and system animation setting.
             suggestionsFlyout.ShowAt(input,new FlyoutShowOptions { Placement=placement,ShowMode=FlyoutShowMode.Transient });suggestionOpenCount++;
             }
-            catch (COMException error) when (error.HResult==unchecked((int)0x80070490))
+            catch (COMException error) when (error.HResult==unchecked((int)0x80070490) || error.HResult==unchecked((int)0x8000FFFF))
             { ResetSuggestionAfterInteropFailure("Suggestions.Open",error); }
         }
         if(suggestionClosing) { pendingSuggestionOpen=Show;pendingSuggestionOwner=box;return; }
         if(suggestionOwner is not null) { pendingSuggestionOpen=Show;pendingSuggestionOwner=box;suggestionClosing=true;HideSuggestionFlyout();return; }
-        Show();
+        DispatcherQueue.TryEnqueue(Show);
     }
     private void UpdateSuggestionItems(AutoSuggestBox box,IReadOnlyList<CategorySuggestion> matches,double width,double height)
     {
-        var selected=(suggestionsList!.SelectedItem as CategorySuggestion)?.TargetPath;
+        if (suggestionsList!.Width==Math.Max(140,width) && suggestionsList.MaxHeight==height &&
+            suggestionsList.ItemTemplate==box.ItemTemplate && suggestionResults.SequenceEqual(matches)) return;
+        var selected=(suggestionsList.SelectedItem as CategorySuggestion)?.TargetPath;
         suggestionsList.Width=Math.Max(140,width);suggestionsList.MaxHeight=height;suggestionResults=matches.ToArray();suggestionsList.ItemTemplate=box.ItemTemplate;suggestionsList.ItemsSource=suggestionResults;
         suggestionsList.SelectedItem=selected is null?null:suggestionResults.FirstOrDefault(x=>x.TargetPath==selected);
         // Enter remains free-form until the user explicitly navigates to or clicks a suggestion.

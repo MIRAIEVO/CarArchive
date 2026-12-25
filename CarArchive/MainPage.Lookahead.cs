@@ -55,7 +55,7 @@ public sealed partial class MainPage
         var covers = groups.Select(PreferredPhoto).ToArray();
         var near = covers.Skip(index+1).Take(3).Concat(covers.Take(index).TakeLast(2).Reverse())
             .Concat(covers.Skip(first).Take(count)).Concat(displayed!.Photos.Take(8))
-            .Concat(covers.Skip(index+4).Take(5)).OfType<Photo>().DistinctBy(p => p.Id).Take(20);
+            .Concat(covers.Skip(index+4).Take(5)).OfType<Photo>().DistinctBy(p => p.Id).Take(20).ToArray();
         foreach (var p in near) hotPhotos.Add(p.Id);
         // Reorder waiting work without cancelling in-flight HEIC decodes on every click.
         foreach (var p in near.Concat(covers.OfType<Photo>()).DistinctBy(p => p.Id))
